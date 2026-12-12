@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, display, leadNumber, message, type Analysis, type Quote, type Receipt, type Service } from "./api";
+import { api, display, leadNumber, message, type Analysis, type BudgetPlan, type Option, type OrderIntent, type Quote, type Receipt, type Service } from "./api";
 import { Alert, Button, FieldInput, Price, origin } from "./components";
+import { BudgetFields, BudgetOptions, budgetExample, emptyIntent } from "./Budget";
 
 type Stage = "request" | "review" | "done";
 const steps: [Stage, string][] = [["request", "Запрос"], ["review", "Уточнение и проверка"], ["done", "Отправка"]];
@@ -23,6 +24,12 @@ export function Client({ service, services }: { service: Service; services: Serv
   const [customer, setCustomer] = useState("");
   const [contact, setContact] = useState("");
   const [receipt, setReceipt] = useState<Receipt>();
+  const [intent, setIntent] = useState<OrderIntent>();
+  const [plan, setPlan] = useState<BudgetPlan>();
+  const [choice, setChoice] = useState<Option | "">("");
+  const [planning, setPlanning] = useState(false);
+  const [planError, setPlanError] = useState("");
+  const planVersion = useRef(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
@@ -52,6 +59,7 @@ export function Client({ service, services }: { service: Service; services: Serv
     try {
       const result = await api<Analysis>(`/services/${service.id}/analysis`, "POST", { text, manual });
       setAnalysis(result);
+      setIntent(result.intent);
       setValues(Object.fromEntries(Object.entries(result.fields).map(([key, entry]) => [key, entry.value])));
       setStage("review");
     } catch (reason) {
@@ -63,11 +71,11 @@ export function Client({ service, services }: { service: Service; services: Serv
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!analysis || busy) return;
+    if (!analysis || busy || planning) return;
     setBusy(true);
     setError("");
     try {
-      setReceipt(await api<Receipt>("/leads", "POST", { analysisId: analysis.id, values, customer, contact }));
+      setReceipt(await api<Receipt>("/leads", "POST", { analysisId: analysis.id, values, customer, contact, intent, selection: choice }));
       setStage("done");
     } catch (reason) {
       setError(message(reason));
@@ -76,10 +84,43 @@ export function Client({ service, services }: { service: Service; services: Serv
     }
   }
 
+  function resetPlan() {
+    planVersion.current++;
+    setPlan(undefined);
+    setChoice("");
+    setPlanError("");
+  }
+
+  function fieldChanged(key: string, value: string) {
+    setValues((old) => ({ ...old, [key]: value }));
+    if (key === "area" || key === "kind") resetPlan();
+  }
+
+  async function calculate() {
+    if (!analysis || !intent || planning) return;
+    const revision = ++planVersion.current;
+    setPlanning(true);
+    setPlanError("");
+    setChoice("");
+    try {
+      const result = await api<BudgetPlan>(`/analyses/${analysis.id}/budget`, "POST", { intent, values });
+      if (revision === planVersion.current) setPlan(result);
+    } catch (reason) {
+      if (revision === planVersion.current) {
+        setPlan(undefined);
+        setPlanError(message(reason));
+      }
+    } finally {
+      setPlanning(false);
+    }
+  }
+
   function startOver(clear: boolean) {
     setStage("request");
     setError("");
     setAnalysis(undefined);
+    setIntent(undefined);
+    resetPlan();
     setValues({});
     setReceipt(undefined);
     if (clear) {
@@ -122,6 +163,9 @@ export function Client({ service, services }: { service: Service; services: Serv
             <Button kind="primary" type="submit" disabled={busy}>{busy ? "Разбираем запрос…" : "Разобрать запрос"}</Button>
             <Button disabled={busy} onClick={() => { setText(service.example); textarea.current?.focus(); }}>Подставить пример</Button>
             <Button kind="text" disabled={busy} onClick={() => void analyze(true)}>Заполнить вручную</Button>
+            {service.id === "cleaning" && <Button kind="text" disabled={busy} onClick={() => {
+              setText(budgetExample); textarea.current?.focus();
+            }}>Пример с бюджетом</Button>}
           </div>
         </form>}
         {stage === "review" && analysis && <form onSubmit={submit}>
@@ -133,16 +177,31 @@ export function Client({ service, services }: { service: Service; services: Serv
           </p>
           {toAsk.length > 0 && <div className="input-grid">
             {toAsk.map((field) => <FieldInput key={field.key} field={field} date={analysis.date}
-              value={values[field.key] ?? ""} onChange={(value) => setValues({ ...values, [field.key]: value })} />)}
+              value={values[field.key] ?? ""} onChange={(value) => fieldChanged(field.key, value)} />)}
           </div>}
           {optional.length > 0 && <details className="source edit-detected">
             <summary>{toAsk.length ? "Исправить найденное или добавить детали" : "Изменить параметры заявки"}</summary>
             <div className="input-grid">
               {optional.map((field) => <FieldInput key={field.key} field={field} date={analysis.date}
                 value={values[field.key] ?? ""} detail={origin(analysis.fields[field.key])}
-                onChange={(value) => setValues({ ...values, [field.key]: value })} />)}
+                onChange={(value) => fieldChanged(field.key, value)} />)}
             </div>
           </details>}
+          {selected.id === "cleaning" && <section className="order-box" aria-label="Смета под бюджет">
+            <h3>Смета под бюджет</h3>
+            {intent ? <>
+              <p className="muted">Укажите предельную сумму и сколько окон обязательно помыть за этот визит.</p>
+              <fieldset disabled={planning || busy}>
+                <BudgetFields intent={intent} onChange={(updated) => { setIntent(updated); resetPlan(); }} />
+              </fieldset>
+              <Alert text={planError} />
+              <div className="controls">
+                <Button disabled={planning || busy} onClick={() => void calculate()}>{planning ? "Считаем…" : "Рассчитать варианты"}</Button>
+                <Button kind="text" disabled={planning || busy} onClick={() => { setIntent(undefined); resetPlan(); }}>Убрать подбор</Button>
+              </div>
+              {plan && <BudgetOptions plan={plan} intent={intent} choice={choice} onChoose={setChoice} />}
+            </> : <Button onClick={() => setIntent(emptyIntent)}>Добавить бюджет и окна</Button>}
+          </section>}
           <div className="input-grid contacts">
             <label className="label"><span>Как к вам обращаться</span>
               <input autoComplete="name" required minLength={2} maxLength={80}
@@ -155,7 +214,7 @@ export function Client({ service, services }: { service: Service; services: Serv
           </div>
           {missing.length > 0 && <p className="notice">Можно отправить заявку с пропусками. Менеджер сможет уточнить детали по вашему контакту.</p>}
           <div className="controls">
-            <Button type="submit" kind="primary" disabled={busy}>
+            <Button type="submit" kind="primary" disabled={busy || planning}>
               {busy ? "Отправляем…" : missing.length ? "Передать на уточнение" : "Передать менеджеру"}
             </Button>
             <Button kind="text" disabled={busy} onClick={() => startOver(false)}>Изменить запрос</Button>
@@ -178,7 +237,7 @@ export function Client({ service, services }: { service: Service; services: Serv
           {suggested.length > 0 ? <ul className="field-list">{suggested.map((field) =>
             <li key={field.key}><strong>{field.label}</strong><span>{display(field, values[field.key])}</span></li>)}
           </ul> : <p className="muted">Здесь появятся параметры заказа.</p>}
-          <Price service={selected} quote={currentQuote(selected, values)} />
+          <Price service={selected} quote={currentQuote(selected, values)} baseOnly={!!intent} />
         </>}
         {stage === "request" && <p className="muted side-note">{service.policy === "area" ? "Покажем ориентир по цене до отправки заявки." : "Мастер подтвердит цену после диагностики."}</p>}
       </aside>

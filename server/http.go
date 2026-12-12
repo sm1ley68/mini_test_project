@@ -83,10 +83,18 @@ func (a *App) routes(frontend http.Handler) http.Handler {
 	mux.HandleFunc("GET /api/services", a.listServices)
 	mux.HandleFunc("POST /api/services/{id}/analysis", a.analyze)
 	mux.HandleFunc("POST /api/leads", a.submit)
+	mux.HandleFunc("POST /api/analyses/{id}/budget", a.budget)
+	mux.HandleFunc("GET /api/estimates/{token}", a.estimate)
+	mux.HandleFunc("POST /api/estimates/{token}/confirmation", a.confirmEstimate)
 	mux.HandleFunc("GET /api/session", a.session)
 	mux.HandleFunc("POST /api/session", a.login)
 	mux.HandleFunc("DELETE /api/session", a.logout)
 	mux.HandleFunc("GET /api/manager/leads", a.manager(a.listLeads))
+	mux.HandleFunc("GET /api/manager/leads/{id}", a.manager(a.orderLead))
+	mux.HandleFunc("POST /api/manager/leads/{id}/order", a.manager(a.changeOrder))
+	mux.HandleFunc("POST /api/manager/leads/{id}/budget", a.manager(a.managerBudget))
+	mux.HandleFunc("GET /api/manager/leads/{id}/repeat", a.manager(a.repeatPreview))
+	mux.HandleFunc("GET /api/manager/order-audit", a.manager(a.auditOrders))
 	mux.HandleFunc("PATCH /api/manager/leads/{id}", a.manager(a.patchLead))
 	mux.HandleFunc("PUT /api/manager/services/{id}", a.manager(a.putService))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
@@ -195,6 +203,9 @@ func (a *App) analyze(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	analysis := Analysis{ID: newUUID(), Service: service, Text: text, Date: a.today(), Mode: "manual", Fields: make(Fields)}
+	if service.ID == "cleaning" && !input.Manual {
+		analysis.Intent = inferIntent(text)
+	}
 	if !input.Manual {
 		analysis.Mode, analysis.Fields = a.extractFields(r.Context(), service, text, analysis.Date)
 	}
@@ -237,6 +248,8 @@ func (a *App) submit(w http.ResponseWriter, r *http.Request) {
 		Customer   string            `json:"customer"`
 		Contact    string            `json:"contact"`
 		Values     map[string]string `json:"values"`
+		Intent     *OrderIntent      `json:"intent"`
+		Selection  string            `json:"selection"`
 	}
 	if !decode(w, r, &input) {
 		return
@@ -271,10 +284,15 @@ func (a *App) submit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ready := summarize(draft.Service, fields).Ready
+	order, err := submittedOrder(draft.Service, fields, input.Intent, input.Selection)
+	if err != nil {
+		problem(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
 	lead, err := a.store.createLead(r.Context(), Lead{
 		ID: draft.ID, Service: draft.Service, Text: draft.Text, Fields: fields,
 		Customer: input.Customer, Contact: input.Contact, Status: "new", Date: draft.Date, Mode: draft.Mode,
-		ReadyAtIntake: ready, Events: []Event{{At: time.Now(), Action: "submitted"}},
+		ReadyAtIntake: ready, Order: order, Events: []Event{{At: time.Now(), Action: "submitted"}},
 	})
 	if err != nil {
 		a.storeError(w, err)
@@ -370,10 +388,11 @@ func updateLead(lead *Lead, action string, values map[string]string) error {
 
 func (a *App) putService(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Version  int              `json:"version"`
-		Name     string           `json:"name"`
-		Required []string         `json:"required"`
-		Rates    map[string]int64 `json:"rates"`
+		Version    int              `json:"version"`
+		Name       string           `json:"name"`
+		Required   []string         `json:"required"`
+		Rates      map[string]int64 `json:"rates"`
+		WindowRate *int64           `json:"windowRate"`
 	}
 	if !decode(w, r, &input) {
 		return
@@ -411,6 +430,13 @@ func (a *App) putService(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		service.Rates[key] = value
+	}
+	if input.WindowRate != nil {
+		if service.ID != "cleaning" || *input.WindowRate < 1 || *input.WindowRate > 100000000 {
+			problem(w, http.StatusBadRequest, "Проверьте ставку за одно окно.")
+			return
+		}
+		service.WindowRate = *input.WindowRate
 	}
 	service.Name = name
 	if err := a.store.updateService(r.Context(), service); err != nil {

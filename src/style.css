@@ -143,3 +143,32 @@ footer { margin-top: 21px; padding-bottom: 22px; font-size: .83rem; color: var(-
   .stat { padding-inline: 5px; }
   .stat span { font-size: .76rem; }
 }
+
+.order-box { border: 1px solid var(--line); border-radius: 9px; margin-top: 20px; padding: 14px; }
+.order-box h3 { margin-top: 0; }
+.order-workspace { margin-top: 26px; }
+.order-stack { margin-top: 12px; }
+.order-stack .quote + .quote { margin-top: 10px; }
+.order-check { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; font-size: .9rem; font-weight: 640; }
+.order-check input { accent-color: var(--green); margin: 3px 0 0; flex: 0 0 16px; }
+.order-lines { margin: 5px 0; font-size: .9rem; }
+.order-lines div { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 10px; padding: 5px 0; }
+.order-lines dd { margin: 0; text-align: right; }
+.order-lines .order-total { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 8px; font-weight: 720; }
+.order-box fieldset { margin-top: 0; }
+.order-sub { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.order-sub h4 { margin: 0 0 6px; font-size: .96rem; }
+.order-sub .muted, .order-copy { margin-bottom: 8px; font-size: .89rem; }
+.order-copy, .order-date { margin-top: 12px; }
+.order-date { max-width: 290px; }
+.order-jump { display: inline-block; font-size: .85rem; margin-bottom: 10px; }
+.order-check-result { padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; font-size: .86rem; }
+.order-check-result p { margin: 5px 0 0; }
+.order-check-result ul { margin: 6px 0; padding-left: 18px; }
+.order-audit { margin-bottom: 16px; }
+.audit-counts { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: .9rem; margin-bottom: 8px; }
+.audit-list { list-style: none; padding: 0; margin-bottom: 0; }
+.audit-list li { border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.audit-list small { color: var(--muted); }
+.estimate-page { max-width: 660px; margin-inline: auto; }
+.estimate-page h1 { font-size: clamp(2rem, 5vw, 3.2rem); }

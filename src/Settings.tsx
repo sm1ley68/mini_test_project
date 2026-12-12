@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { api, ApiError, message, type Service } from "./api";
+import { defaultWindowRate } from "./Budget";
 import { Alert, Button } from "./components";
 
 export function Settings({
@@ -40,6 +41,7 @@ function ServiceForm({ service, onSave, onLogout, onReload }: {
     try {
       const updated = await api<Service>(`/manager/services/${service.id}`, "PUT", {
         version: service.version, name: data.get("name"), required: data.getAll("required"),
+        windowRate: service.id === "cleaning" ? Math.round(Number(data.get("windowRate")) * 100) : undefined,
         rates: Object.fromEntries(Object.keys(service.rates).map((key) => [key, Math.round(Number(data.get(key)) * 100)])),
       });
       onSave(updated);
@@ -76,6 +78,10 @@ function ServiceForm({ service, onSave, onLogout, onReload }: {
           <div className="input-grid">{Object.entries(service.rates).map(([key, value]) => <label className="label" key={key}>
             <span>{options[key]}</span><input type="number" step="0.01" min={0} max={1000000}
               name={key} required defaultValue={value / 100} /></label>)}
+            <label className="label"><span>Мойка одного окна, ₽</span>
+              <input name="windowRate" type="number" min="0.01" max="1000000" step="0.01" required
+                defaultValue={(service.windowRate ?? defaultWindowRate) / 100} />
+            </label>
           </div><p className="muted side-note">Ставка 0 скрывает предварительную стоимость для этого вида уборки.</p>
         </fieldset>}
         {service.policy === "diagnosis" && <p className="notice">Стоимость мастер сообщает после диагностики.</p>}

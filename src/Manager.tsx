@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, ApiError, display, leadNumber, message, money, timestamp, type Lead, type LeadAction } from "./api";
+import { api, ApiError, display, leadNumber, message, money, timestamp, type Lead, type LeadAction, type AuditRow } from "./api";
 import { Alert, Button, FieldInput, Price, origin } from "./components";
+import { AuditReport, OrderWorkspace } from "./OrderWorkspace";
 
 type Filter = "all" | "ready" | "review" | "accepted" | "closed";
 const filters: Record<Filter, string> = { all: "Все", ready: "Готовы", review: "Уточнить", accepted: "В работе", closed: "Закрыты" };
-const eventLabels: Record<LeadAction | "submitted", string> = {
+const eventLabels: Record<Lead["events"][number]["action"], string> = {
   submitted: "Заявка получена", edit: "Параметры уточнены", accept: "Взята в работу",
   clarify: "Запрошено уточнение", close: "Закрыта", reopen: "Возвращена в очередь",
+  publish_estimate: "Создана ссылка на смету", estimate_confirmed: "Клиент подтвердил смету",
+  record_assignment: "Записано переданное задание", sync_assignment: "Задание обновлено по смете",
+  book_repeat: "Зафиксирован повторный визит",
 };
 const modeLabels = {
   polza: "Разбор через Polza.ai", rules: "Локальный разбор", manual: "Ручной ввод", fallback: "Локальный разбор при сбое ИИ",
@@ -32,6 +36,15 @@ function missingLabels(lead: Lead) {
 function nextStep(lead: Lead) {
   if (lead.status === "closed") return "Заявка закрыта.";
   if (!lead.summary.ready) return "Уточнить у клиента: " + missingLabels(lead).join(", ").toLowerCase() + ".";
+  if (lead.order) {
+    if (lead.orderCheck?.status === "mismatch") return "Сверить задание и счёт с подтверждённой сметой.";
+    if (!lead.order.offer) {
+      if (lead.orderPlan?.overBy && !lead.orderPlan.fit) return "Согласовать бюджет или состав — обязательные работы дороже.";
+      return "Проверить бюджет и подготовить смету для клиента.";
+    }
+    if (lead.order.offer.revision !== lead.order.confirmations.at(-1)?.revision) return "Получить подтверждение клиента по ссылке.";
+    return "Проверить задание бригаде и согласовать визит.";
+  }
   if (lead.service.policy === "diagnosis") return "Подтвердить приём устройства и предложить диагностику.";
   if (!lead.summary.quote) return "Проверить актуальную ставку и согласовать условия с клиентом.";
   return "Проверить свободное время, подтвердить ориентир и согласовать визит.";
@@ -84,6 +97,9 @@ export function Manager({ onLogout }: { onLogout: () => void }) {
   const [query, setQuery] = useState("");
   const [revision, setRevision] = useState(0);
   const [paused, setPaused] = useState(false);
+  const [audit, setAudit] = useState<AuditRow[]>();
+  const [auditing, setAuditing] = useState(false);
+  const [older, setOlder] = useState<Lead>();
   const detail = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -108,8 +124,9 @@ export function Manager({ onLogout }: { onLogout: () => void }) {
   }, [onLogout, paused, revision]);
 
   const all = leads ?? [];
+  const visible = older && !all.some((item) => item.id === older.id) ? [...all, older] : all;
   const needle = query.trim().toLowerCase();
-  const shown = all.filter((lead) =>
+  const shown = visible.filter((lead) =>
     (filter === "all" || leadState(lead) === filter) &&
     [String(lead.number), lead.service.name, lead.customer, lead.text].some((value) => value.toLowerCase().includes(needle)),
   );
@@ -125,11 +142,35 @@ export function Manager({ onLogout }: { onLogout: () => void }) {
     }
   }
 
+  async function checkOrders() {
+    setAuditing(true);
+    setError("");
+    try {
+      setAudit(await api<AuditRow[]>("/manager/order-audit"));
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 401) onLogout();
+      else setError(message(reason));
+    } finally { setAuditing(false); }
+  }
+
+  async function chooseAudit(id: string) {
+    if (!visible.some((lead) => lead.id === id)) {
+      try { setOlder(await api<Lead>(`/manager/leads/${id}`)); }
+      catch (reason) { setError(message(reason)); return; }
+    }
+    setFilter("all");
+    setQuery("");
+    choose(id);
+  }
+
   return <>
     <header className="page-head">
       <div><p className="context">Кабинет менеджера</p><h1>Очередь заявок</h1>
         <p>Параметры заказа, источник каждого поля и следующий шаг.</p></div>
-      <Button onClick={() => setRevision((value) => value + 1)} disabled={paused}>Обновить</Button>
+      <div className="controls">
+        <Button onClick={() => setRevision((value) => value + 1)} disabled={paused}>Обновить</Button>
+        <Button onClick={() => void checkOrders()} disabled={auditing}>{auditing ? "Проверяем…" : "Проверить заказы перед выездом"}</Button>
+      </div>
     </header>
     <Alert text={error} />
     {leads && <div className="stats" aria-label="Последние 200 заявок">
@@ -137,6 +178,7 @@ export function Manager({ onLogout }: { onLogout: () => void }) {
       <p className="stat"><strong>{all.length ? Math.round(100 * readyAtIntake / all.length) + "%" : "—"}</strong><span>Готовы при получении</span></p>
       <p className="stat"><strong>{all.length ? (clarifications / all.length).toLocaleString("ru-RU", { maximumFractionDigits: 2 }) : "—"}</strong><span>Уточнений на заявку</span></p>
     </div>}
+    {audit && <AuditReport rows={audit} onChoose={(id) => void chooseAudit(id)} />}
     <div className="manager-grid">
       <section className="panel queue" aria-label="Список заявок">
         <div className="queue-head">
@@ -159,7 +201,16 @@ export function Manager({ onLogout }: { onLogout: () => void }) {
       <section ref={detail} className="panel" aria-label="Выжимка заявки">
         {current ? <LeadDetail key={current.id} lead={current} onEdit={setPaused}
           onLogout={onLogout} onReload={() => { setPaused(false); setRevision((value) => value + 1); }}
-          onUpdate={(result) => setLeads((items) => items?.map((item) => item.id === result.id ? result : item))} />
+          onUpdate={(result) => {
+            setLeads((items) => items?.map((item) => item.id === result.id ? result : item));
+            setOlder((item) => item?.id === result.id ? result : item);
+            if (audit && result.orderCheck) {
+              setAudit((rows) => rows?.flatMap((row) => {
+                if (row.id !== result.id) return [row];
+                return result.status === "closed" ? [] : [{ ...row, audit: result.orderCheck! }];
+              }));
+            }
+          }} />
           : <p className="empty">Выжимка откроется здесь. <a href="/">Открыть форму клиента</a></p>}
       </section>
     </div>
@@ -213,11 +264,14 @@ function LeadDetail({ lead, onUpdate, onEdit, onLogout, onReload }: {
   }
 
   async function copy(questions: boolean) {
+    const approved = lead.order?.confirmations.at(-1);
+    const price = approved ? "Подтверждённая смета " + money(approved.estimate.total)
+      : lead.summary.quote ? "Предварительно " + money(lead.summary.quote.total) : "Цена требует подтверждения.";
     const text = questions
       ? [`Здравствуйте! Пишу по заявке ${leadNumber(lead.number)}. Подскажите, пожалуйста:`,
         ...missingLabels(lead).map((label) => "• " + label)].join("\n")
       : [`Заявка ${leadNumber(lead.number)} · ${lead.customer} · ${lead.contact}`,
-        requestSummary(lead), lead.summary.quote ? "Предварительно " + money(lead.summary.quote.total) : "Цена требует подтверждения.",
+        requestSummary(lead), price,
         nextStep(lead)].join("\n");
     setNotice("");
     setClipboard("");
@@ -234,6 +288,7 @@ function LeadDetail({ lead, onUpdate, onEdit, onLogout, onReload }: {
       <p className="context">{leadNumber(lead.number)} · {lead.service.name}</p><h2>Выжимка для менеджера</h2>
     </div><Status lead={lead} /></div>
     <div className="brief"><strong>{requestSummary(lead)}</strong><p><b>Следующий шаг.</b> {nextStep(lead)}</p></div>
+    {lead.service.id === "cleaning" && <a className="order-jump" href="#order-workspace">Перейти к смете и сверке</a>}
     <Alert text={error} />
     <table className="facts"><tbody>
       <tr><th scope="row">Клиент</th><td><strong>{lead.customer}</strong><br />{lead.contact}</td></tr>
@@ -247,7 +302,7 @@ function LeadDetail({ lead, onUpdate, onEdit, onLogout, onReload }: {
         </tr>;
       })}
     </tbody></table>
-    <Price service={lead.service} quote={lead.summary.quote} />
+    {!lead.order && <Price service={lead.service} quote={lead.summary.quote} />}
     <details className="source"><summary>Исходный запрос клиента</summary>
       <p className="source-text">{lead.text || "Клиент заполнил поля вручную."}</p><small>{modeLabels[lead.mode]}</small>
     </details>
@@ -280,5 +335,6 @@ function LeadDetail({ lead, onUpdate, onEdit, onLogout, onReload }: {
     {clipboard && <label className="label copy-box"><span>Текст для копирования</span>
       <textarea readOnly value={clipboard} onFocus={(event) => event.target.select()} /></label>}
     {notice && <p className="notice positive" role="status">{notice}</p>}
+    {lead.service.id === "cleaning" && <OrderWorkspace lead={lead} onUpdate={onUpdate} onLogout={onLogout} onReload={onReload} />}
   </article>;
 }

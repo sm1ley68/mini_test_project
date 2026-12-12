@@ -17,7 +17,7 @@ export function Alert({ text }: { text: string }) {
   return text ? <p className="alert" role="alert">{text}</p> : null;
 }
 
-export function Price({ service, quote }: { service: Service; quote: Quote | null }) {
+export function Price({ service, quote, baseOnly }: { service: Service; quote: Quote | null; baseOnly?: boolean }) {
   if (service.policy === "diagnosis") {
     return <div className="quote"><strong>Цена после диагностики</strong><p>Мастер согласует стоимость после осмотра.</p></div>;
   }
@@ -25,7 +25,7 @@ export function Price({ service, quote }: { service: Service; quote: Quote | nul
     return <div className="quote"><strong>Предварительная стоимость</strong><p>Для расчёта нужны вид уборки, площадь и ставка в прайсе.</p></div>;
   }
   return <div className="quote">
-    <p>Предварительная стоимость</p>
+    <p>{baseOnly ? "Стоимость базовой уборки" : "Предварительная стоимость"}</p>
     <strong className="amount">{money(quote.total)}</strong>
     <p>{quote.area.replace(".", ",")} м² × {money(quote.rate)} за м²</p>
   </div>;

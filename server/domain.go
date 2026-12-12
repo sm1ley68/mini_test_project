@@ -26,6 +26,7 @@ type Service struct {
 	Version     int              `json:"version"`
 	Fields      []Field          `json:"fields"`
 	Rates       map[string]int64 `json:"rates"`
+	WindowRate  int64            `json:"windowRate,omitempty"`
 }
 
 func presets() []Service {
@@ -77,12 +78,13 @@ type Summary struct {
 }
 
 type Analysis struct {
-	ID      string  `json:"id"`
-	Service Service `json:"service"`
-	Text    string  `json:"text"`
-	Fields  Fields  `json:"fields"`
-	Mode    string  `json:"mode"`
-	Date    string  `json:"date"`
+	ID      string       `json:"id"`
+	Service Service      `json:"service"`
+	Text    string       `json:"text"`
+	Fields  Fields       `json:"fields"`
+	Mode    string       `json:"mode"`
+	Date    string       `json:"date"`
+	Intent  *OrderIntent `json:"intent,omitempty"`
 }
 
 type Event struct {
@@ -91,22 +93,25 @@ type Event struct {
 }
 
 type Lead struct {
-	ID             string    `json:"id"`
-	Number         int64     `json:"number"`
-	Service        Service   `json:"service"`
-	Text           string    `json:"text"`
-	Fields         Fields    `json:"fields"`
-	Customer       string    `json:"customer"`
-	Contact        string    `json:"contact"`
-	Status         string    `json:"status"`
-	Version        int       `json:"version"`
-	Date           string    `json:"date"`
-	Created        time.Time `json:"created"`
-	Mode           string    `json:"mode"`
-	ReadyAtIntake  bool      `json:"readyAtIntake"`
-	Clarifications int       `json:"clarifications"`
-	Events         []Event   `json:"events"`
-	Summary        Summary   `json:"summary"`
+	ID             string      `json:"id"`
+	Number         int64       `json:"number"`
+	Service        Service     `json:"service"`
+	Text           string      `json:"text"`
+	Fields         Fields      `json:"fields"`
+	Customer       string      `json:"customer"`
+	Contact        string      `json:"contact"`
+	Status         string      `json:"status"`
+	Version        int         `json:"version"`
+	Date           string      `json:"date"`
+	Created        time.Time   `json:"created"`
+	Mode           string      `json:"mode"`
+	ReadyAtIntake  bool        `json:"readyAtIntake"`
+	Clarifications int         `json:"clarifications"`
+	Events         []Event     `json:"events"`
+	Summary        Summary     `json:"summary"`
+	Order          *Order      `json:"order,omitempty"`
+	OrderCheck     *OrderAudit `json:"orderCheck,omitempty"`
+	OrderPlan      *BudgetPlan `json:"orderPlan,omitempty"`
 }
 
 var areaPattern = regexp.MustCompile(`^[0-9]+([.,][0-9]{1,2})?$`)

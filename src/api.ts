@@ -15,6 +15,7 @@ export type Service = {
   version: number;
   fields: Field[];
   rates: Record<string, number>;
+  windowRate?: number;
 };
 
 export type Value = {
@@ -36,10 +37,12 @@ export type Analysis = {
   mode: Mode;
   date: string;
   summary: Summary;
+  intent?: OrderIntent;
 };
 
 export type Status = "new" | "waiting" | "accepted" | "closed";
 export type LeadAction = "edit" | "accept" | "clarify" | "close" | "reopen";
+export type OrderAction = "publish_estimate" | "estimate_confirmed" | "record_assignment" | "sync_assignment" | "book_repeat";
 export type Lead = Analysis & {
   number: number;
   customer: string;
@@ -49,7 +52,10 @@ export type Lead = Analysis & {
   created: string;
   readyAtIntake: boolean;
   clarifications: number;
-  events: { at: string; action: LeadAction | "submitted" }[];
+  events: { at: string; action: LeadAction | OrderAction | "submitted" }[];
+  order?: Order;
+  orderCheck?: Audit;
+  orderPlan?: BudgetPlan;
 };
 
 export type Services = { services: Service[]; today: string };
@@ -96,3 +102,39 @@ export function display(field: Field, value: string) {
 
 export const timestamp = (value: string) => timeFormat.format(new Date(value));
 export const leadNumber = (value: number) => "№ " + String(value).padStart(3, "0");
+
+export type OrderIntent = { budget: number; windows: number; requiredWindows: number };
+export type Option = "full" | "fit";
+
+export type Estimate = {
+  kind: string; service: string; area: string; base: number; windows: number; rate: number; total: number;
+};
+
+export type BudgetPlan = { full: Estimate | null; fit: Estimate | null; overBy: number };
+export type Offer = { token: string; revision: number; estimate: Estimate; requested: number; budget: number; created: string };
+export type Confirmation = { revision: number; estimate: Estimate; at: string };
+export type Assignment = {
+  kind: string; area: string; windows: number; total: number; invoice: number | null;
+  revision?: number; at?: string;
+};
+export type DeferredWork = { windows: number; reminder?: string; booked?: string };
+export type RepeatBooking = { windows: number; rate: number; day: string; at: string };
+
+export type Order = {
+  intent: OrderIntent; selection?: Option; offer?: Offer; confirmations: Confirmation[];
+  assignment?: Assignment; deferred?: DeferredWork; bookings?: RepeatBooking[];
+};
+
+export type Audit = {
+  status: "match" | "mismatch" | "review"; revision?: number; notes: string[];
+  assignmentMismatch: boolean; windowDelta: number; totalDelta: number; invoiceDelta: number | null;
+};
+
+export type AuditRow = { id: string; number: number; customer: string; audit: Audit };
+
+export type EstimateView = {
+  number: number; revision: number; estimate: Estimate; remaining: number; budget: number;
+  today: string; expires: string; state: "pending" | "confirmed" | "expired"; reminder?: string;
+};
+
+export type RepeatPreview = { windows: number; rate: number; total: number; today: string };

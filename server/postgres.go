@@ -148,6 +148,13 @@ func readLead(row rowScanner) (Lead, error) {
 	}
 	lead.Number, lead.Version, lead.Created = number, version, created
 	lead.Summary = summarize(lead.Service, lead.Fields)
+	lead.OrderCheck, lead.OrderPlan = nil, nil
+	if lead.Order != nil {
+		plan := planBudget(lead.Service, lead.Fields, lead.Order.Intent)
+		lead.OrderPlan = &plan
+		check := lead.Order.audit()
+		lead.OrderCheck = &check
+	}
 	return lead, nil
 }
 
@@ -194,6 +201,7 @@ func (s *Store) leads(ctx context.Context) ([]Lead, error) {
 }
 
 func (s *Store) updateLead(ctx context.Context, lead Lead) (Lead, error) {
+	lead.OrderCheck, lead.OrderPlan = nil, nil
 	next, err := readLead(s.db.QueryRow(ctx,
 		"UPDATE leads SET version=version+1,payload=$1 WHERE id=$2 AND version=$3 RETURNING "+leadColumns,
 		lead, lead.ID, lead.Version))
@@ -201,4 +209,26 @@ func (s *Store) updateLead(ctx context.Context, lead Lead) (Lead, error) {
 		return Lead{}, conflict
 	}
 	return next, err
+}
+
+func (s *Store) leadByOffer(ctx context.Context, token string) (Lead, error) {
+	return readLead(s.db.QueryRow(ctx, "SELECT "+leadColumns+" FROM leads WHERE payload #>> '{order,offer,token}'=$1", token))
+}
+
+func (s *Store) walkOpenOrders(ctx context.Context, visit func(Lead)) error {
+	rows, err := s.db.Query(ctx, "SELECT "+leadColumns+" FROM leads WHERE payload ? 'order' AND payload->>'status' != 'closed' ORDER BY number DESC")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		lead, err := readLead(rows)
+		if err != nil {
+			return err
+		}
+		if lead.Order != nil {
+			visit(lead)
+		}
+	}
+	return rows.Err()
 }

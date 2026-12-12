@@ -4,6 +4,7 @@ import { api, message, type Service, type Services } from "./api";
 import { Alert, Button } from "./components";
 import { Client } from "./Client";
 import { Login, Manager } from "./Manager";
+import { EstimatePage } from "./EstimatePage";
 import { Settings } from "./Settings";
 import "./style.css";
 
@@ -11,6 +12,7 @@ const path = window.location.pathname.replace(/\/$/, "") || "/";
 const isManager = path === "/manager";
 const isSettings = path === "/settings";
 const isStaff = isManager || isSettings;
+const estimateToken = path.startsWith("/estimate/") ? path.split("/")[2] : "";
 
 function App() {
   const [catalog, setCatalog] = useState<Services>();
@@ -21,7 +23,7 @@ function App() {
   const onLogout = useCallback(() => setAuthenticated(false), []);
 
   useEffect(() => {
-    if (isManager || (isSettings && !authenticated)) return;
+    if (estimateToken || isManager || (isSettings && !authenticated)) return;
     let alive = true;
     api<Services>("/services").then((response) => {
       if (alive) { setCatalog(response); setError(""); }
@@ -69,7 +71,7 @@ function App() {
       <Alert text={error} />
       {error && <Button onClick={() => setRevision((value) => value + 1)}>Повторить загрузку</Button>}
       {notice && authenticated && <p className="notice positive" role="status">{notice}</p>}
-      {isStaff ? <>
+      {estimateToken ? <EstimatePage token={estimateToken} /> : isStaff ? <>
         {authenticated === undefined && !error && <p className="empty">Загружаем кабинет…</p>}
         {authenticated === false && <Login onLogin={() => setAuthenticated(true)} />}
         {authenticated && isManager && <Manager onLogout={onLogout} />}

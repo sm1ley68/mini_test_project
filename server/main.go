@@ -119,7 +119,7 @@ func spa(dir string) http.Handler {
 			return
 		}
 		path := r.URL.Path
-		if path == "/" || path == "/manager" || path == "/settings" || strings.HasPrefix(path, "/request/") {
+		if path == "/" || path == "/manager" || path == "/settings" || (strings.HasPrefix(path, "/request/") || strings.HasPrefix(path, "/estimate/")) {
 			w.Header().Set("Cache-Control", "no-cache")
 			http.ServeFile(w, r, filepath.Join(dir, "index.html"))
 			return
