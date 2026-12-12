@@ -1,0 +1,88 @@
+import { StrictMode, useCallback, useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { api, message, type Service, type Services } from "./api";
+import { Alert, Button } from "./components";
+import { Client } from "./Client";
+import { Login, Manager } from "./Manager";
+import { Settings } from "./Settings";
+import "./style.css";
+
+const path = window.location.pathname.replace(/\/$/, "") || "/";
+const isManager = path === "/manager";
+const isSettings = path === "/settings";
+const isStaff = isManager || isSettings;
+
+function App() {
+  const [catalog, setCatalog] = useState<Services>();
+  const [authenticated, setAuthenticated] = useState<boolean>();
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [revision, setRevision] = useState(0);
+  const onLogout = useCallback(() => setAuthenticated(false), []);
+
+  useEffect(() => {
+    if (isManager || (isSettings && !authenticated)) return;
+    let alive = true;
+    api<Services>("/services").then((response) => {
+      if (alive) { setCatalog(response); setError(""); }
+    }).catch((reason) => { if (alive) setError(message(reason)); });
+    return () => { alive = false; };
+  }, [authenticated, revision]);
+
+  useEffect(() => {
+    if (!isStaff) return;
+    let alive = true;
+    api<{ authenticated: boolean }>("/session").then((response) => {
+      if (alive) { setAuthenticated(response.authenticated); setError(""); }
+    }).catch((reason) => { if (alive) setError(message(reason)); });
+    return () => { alive = false; };
+  }, [revision]);
+
+  function updateService(service: Service) {
+    setCatalog((old) => old && { ...old, services: old.services.map((item) => item.id === service.id ? service : item) });
+    setNotice("Настройки сохранены.");
+  }
+
+  async function logout() {
+    try {
+      await api("/session", "DELETE");
+      setNotice("");
+      onLogout();
+    } catch (reason) {
+      setError(message(reason));
+    }
+  }
+
+  const service = catalog?.services.find((item) => path === `/request/${item.id}`) ?? (path === "/" ? catalog?.services[0] : undefined);
+  return <>
+    <a className="skip" href="#main">К содержанию</a>
+    <header className="top"><div className="top-inner">
+      <a href="/" className="brand"><span className="brand-icon" aria-hidden="true"><i /><i /><i /></span>Входящие</a>
+      <nav className="nav" aria-label="Разделы">
+        {isStaff && <a className="tab" href="/manager" aria-current={isManager ? "page" : undefined}>Очередь</a>}
+        {isStaff && authenticated && <a className="tab" href="/settings" aria-current={isSettings ? "page" : undefined}>Настройки</a>}
+        {isStaff && authenticated ? <button className="tab" type="button" onClick={() => void logout()}>Выйти</button>
+          : !isStaff && <a className="tab" href="/manager">Кабинет менеджера</a>}
+      </nav>
+    </div></header>
+    <main id="main" className="shell">
+      <Alert text={error} />
+      {error && <Button onClick={() => setRevision((value) => value + 1)}>Повторить загрузку</Button>}
+      {notice && authenticated && <p className="notice positive" role="status">{notice}</p>}
+      {isStaff ? <>
+        {authenticated === undefined && !error && <p className="empty">Загружаем кабинет…</p>}
+        {authenticated === false && <Login onLogin={() => setAuthenticated(true)} />}
+        {authenticated && isManager && <Manager onLogout={onLogout} />}
+        {authenticated && isSettings && catalog && <Settings services={catalog.services}
+          onSave={updateService} onLogout={onLogout} onReload={() => setRevision((value) => value + 1)} />}
+      </> : <>
+        {!catalog && !error && <p className="empty">Загружаем услуги…</p>}
+        {catalog && service && <Client key={service.id} service={service} services={catalog.services} />}
+        {catalog && !service && <div className="panel pad"><h1>Услуга не найдена</h1><a href="/">К списку услуг</a></div>}
+      </>}
+      <footer>{isStaff ? <a href="/">Страница клиента</a> : <span>«Входящие» · приём заявок на услуги</span>}</footer>
+    </main>
+  </>;
+}
+
+createRoot(document.getElementById("root")!).render(<StrictMode><App /></StrictMode>);
