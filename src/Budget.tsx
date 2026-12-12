@@ -1,7 +1,7 @@
 import { money, type BudgetPlan, type Estimate, type Option, type OrderIntent } from "./api";
 
 export const emptyIntent: OrderIntent = { budget: 0, windows: 0, requiredWindows: 0 };
-export const budgetExample = "Нужна уборка после ремонта, квартира 50 м². Точнее, 70 м². Нужно помыть четыре окна. Бюджет до 15 000 ₽. Два окна можем оставить на потом. Лучше на выходных.";
+export const budgetExample = "Здравствуйте! Нужна уборка после ремонта, квартира 70 квадратов. Ещё четыре окна, два из них можем оставить на потом. Можно уложиться в 15 тысяч?";
 export const defaultWindowRate = 85000;
 export const maxOrderRubles = 1030000000;
 

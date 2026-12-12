@@ -232,3 +232,45 @@ func (s *Store) walkOpenOrders(ctx context.Context, visit func(Lead)) error {
 	}
 	return rows.Err()
 }
+
+func (s *Store) createAgentChat(ctx context.Context, chat agentChat) error {
+	_, err := s.db.Exec(ctx, "INSERT INTO agent_chats (id, version, payload) VALUES ($1, $2, $3)", chat.ID, chat.Version, chat)
+	return err
+}
+
+func (s *Store) agentChat(ctx context.Context, id string) (agentChat, error) {
+	return readJSON[agentChat](s.db.QueryRow(ctx,
+		"SELECT payload FROM agent_chats WHERE id=$1 AND updated_at >= now() - interval '24 hours'", id))
+}
+
+func (s *Store) updateAgentChat(ctx context.Context, chat *agentChat, lead *Lead) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var version int
+	err = tx.QueryRow(ctx, "SELECT version FROM agent_chats WHERE id=$1 AND updated_at >= now() - interval '24 hours' FOR UPDATE", chat.ID).Scan(&version)
+	if err != nil {
+		return err
+	}
+	if version != chat.Version {
+		return conflict
+	}
+	if lead != nil {
+		err = tx.QueryRow(ctx, "INSERT INTO leads (id,payload) VALUES ($1,$2) RETURNING number", lead.ID, *lead).Scan(&chat.Number)
+		if err != nil {
+			return err
+		}
+	}
+	chat.Version++
+	if _, err := tx.Exec(ctx, "UPDATE agent_chats SET version=$2, payload=$3, updated_at=now() WHERE id=$1", chat.ID, chat.Version, chat); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *Store) expireAgentChats(ctx context.Context) error {
+	_, err := s.db.Exec(ctx, "DELETE FROM agent_chats WHERE updated_at < now() - interval '24 hours'")
+	return err
+}

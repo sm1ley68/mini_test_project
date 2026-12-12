@@ -41,6 +41,7 @@ type Offer struct {
 	Requested int       `json:"requested"`
 	Budget    int64     `json:"budget"`
 	Created   time.Time `json:"created"`
+	Automatic bool      `json:"automatic,omitempty"`
 }
 
 type Confirmation struct {
@@ -272,7 +273,7 @@ func (order *Order) confirm(reminder, today string, now time.Time) error {
 	return nil
 }
 
-var budgetHint = regexp.MustCompile(`(?i)(?:бюджет\s*(?:до|[:—-]|не более)?|не больше|не более)\s*([0-9][0-9 \x{00a0}\x{202f}]*)\s*(тыс(?:\.|яч[аи]?)?)?`)
+var budgetHint = regexp.MustCompile(`(?i)(?:бюджет\s*(?:до|[:—-]|не более)?|не больше|не более|уложиться\s+в)\s*([0-9][0-9 \x{00a0}\x{202f}]*)\s*(тыс(?:\.|яч[аи]?)?)?`)
 var windowHint = regexp.MustCompile(`(?i)([0-9]+|одно|один|два|две|три|четыре|пять|шесть|семь|восемь|девять|десять)\s+(?:окн[оа]|окон)`)
 var bareDeferredWindows = regexp.MustCompile(`(?i)([0-9]+|одно|один|два|две|три|четыре|пять|шесть|семь|восемь|девять|десять)\s+(?:из них\s+)?(?:(?:можем|можно)\s+)?(?:оставить|отложить)\s+(?:на потом|позже|в другой раз)`)
 var deferHint = regexp.MustCompile(`(?i)на потом|позже|отлож|в другой раз`)

@@ -3,12 +3,15 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.13" },
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build"
   },
   "dependencies": {
+    "@fontsource-variable/golos-text": "^5.3.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

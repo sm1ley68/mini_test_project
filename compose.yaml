@@ -28,6 +28,9 @@ services:
       SESSION_SECRET: ${SESSION_SECRET:-}
       POLZA_API_KEY: ${POLZA_API_KEY:-}
       POLZA_MODEL: ${POLZA_MODEL:-anthropic/claude-haiku-5.5}
+      CRM_MCP_DEMO: ${CRM_MCP_DEMO:-true}
+      CRM_MCP_URL: ${CRM_MCP_URL:-}
+      CRM_MCP_TOKEN: ${CRM_MCP_TOKEN:-}
       BUSINESS_TZ: ${BUSINESS_TZ:-Europe/Moscow}
       SECURE_COOKIES: ${SECURE_COOKIES:-false}
     depends_on:

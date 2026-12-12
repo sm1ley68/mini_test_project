@@ -42,7 +42,7 @@ export type Analysis = {
 
 export type Status = "new" | "waiting" | "accepted" | "closed";
 export type LeadAction = "edit" | "accept" | "clarify" | "close" | "reopen";
-export type OrderAction = "publish_estimate" | "estimate_confirmed" | "record_assignment" | "sync_assignment" | "book_repeat";
+export type OrderAction = "publish_estimate" | "auto_estimate" | "estimate_confirmed" | "record_assignment" | "sync_assignment" | "book_repeat";
 export type Lead = Analysis & {
   number: number;
   customer: string;
@@ -56,6 +56,8 @@ export type Lead = Analysis & {
   order?: Order;
   orderCheck?: Audit;
   orderPlan?: BudgetPlan;
+  managerReason?: string;
+  autoConfirmed?: boolean;
 };
 
 export type Services = { services: Service[]; today: string };
@@ -111,7 +113,7 @@ export type Estimate = {
 };
 
 export type BudgetPlan = { full: Estimate | null; fit: Estimate | null; overBy: number };
-export type Offer = { token: string; revision: number; estimate: Estimate; requested: number; budget: number; created: string };
+export type Offer = { token: string; revision: number; estimate: Estimate; requested: number; budget: number; created: string; automatic?: boolean };
 export type Confirmation = { revision: number; estimate: Estimate; at: string };
 export type Assignment = {
   kind: string; area: string; windows: number; total: number; invoice: number | null;
@@ -138,3 +140,24 @@ export type EstimateView = {
 };
 
 export type RepeatPreview = { windows: number; rate: number; total: number; today: string };
+
+export type VisitSlot = { id: string; start: string; end: string; crew: string };
+export type VisitBooking = { id: string; slot: VisitSlot };
+export type VisitView = {
+  enabled: boolean;
+  today?: string;
+  lastDay?: string;
+  timeZone?: string;
+  range?: { from: string; to: string };
+  slots?: VisitSlot[];
+  booking?: VisitBooking;
+  durationMinutes?: number;
+  unsupported?: boolean;
+};
+export type CrewLoad = {
+  day: string; crew: string; visits: number; workMinutes: number; travelMinutes: number; capacityMinutes: number;
+};
+export type Schedule = VisitView & {
+  entries: { slot: VisitSlot; state: string; number?: number; orderId?: string }[];
+  loads?: CrewLoad[];
+};

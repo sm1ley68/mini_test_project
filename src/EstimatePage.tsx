@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api, leadNumber, message, money, type EstimateView } from "./api";
 import { EstimateLines } from "./Budget";
 import { Alert, Button } from "./components";
+import { VisitPicker } from "./VisitBooking";
 
 function twoWeeksAfter(value: string) {
   const date = new Date(value + "T12:00:00Z");
@@ -58,12 +59,13 @@ export function EstimatePage({ token }: { token: string }) {
             <input type="date" min={offer.today} required value={reminder} onChange={(event) => setReminder(event.target.value)} />
           </label>}
         </>}
-        <p className="muted order-copy">Подтвердите состав и цену. Время визита согласует менеджер.</p>
+        <p className="muted order-copy">Подтвердите состав и цену.</p>
         <Button type="submit" kind="primary" disabled={busy}>{busy ? "Подтверждаем…" : "Подтвердить смету"}</Button>
       </form>}
-      {offer.state === "confirmed" && <p className="notice positive" role="status">
-        Менеджер получил подтверждение.{offer.reminder && ` Дата напоминания — ${offer.reminder.split("-").reverse().join(".")}.`}
-      </p>}
+      {offer.state === "confirmed" && <>
+        {offer.reminder && <p className="notice">Дата напоминания — {offer.reminder.split("-").reverse().join(".")}.</p>}
+        <VisitPicker key={token} token={token} />
+      </>}
       {offer.state === "expired" && <p className="notice">Эта ссылка больше не принимает подтверждения. Запросите актуальную смету.</p>}
     </>}
   </div>;

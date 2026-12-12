@@ -37,6 +37,10 @@ func (a *App) budget(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
+	if reason := offerBlocker(draft, fields, &input.Intent); reason != "" && (draft.Unpriced != "" || draft.WindowCountNeeded) {
+		problem(w, http.StatusUnprocessableEntity, reason)
+		return
+	}
 	respond(w, http.StatusOK, planBudget(draft.Service, fields, input.Intent))
 }
 
@@ -115,6 +119,16 @@ func (a *App) confirmEstimate(w http.ResponseWriter, r *http.Request) {
 	if err := lead.Order.confirm(input.Reminder, today, now); err != nil {
 		problem(w, http.StatusUnprocessableEntity, err.Error())
 		return
+	}
+	if lead.Order.Offer.Automatic && !lead.AutoConfirmed {
+		withoutManager := true
+		for _, event := range lead.Events {
+			if event.Action != "submitted" && event.Action != "auto_estimate" {
+				withoutManager = false
+				break
+			}
+		}
+		lead.AutoConfirmed = withoutManager
 	}
 	lead.Events = append(lead.Events, Event{At: now, Action: "estimate_confirmed"})
 	updated, err := a.store.updateLead(r.Context(), lead)
@@ -246,7 +260,7 @@ func applyOrderAction(lead *Lead, input orderAction, rate int64, today string, n
 			revision = order.Offer.Revision + 1
 		}
 		order.Intent, order.Selection = *input.Intent, input.Choice
-		order.Offer = &Offer{Token: newUUID(), Revision: revision, Estimate: *estimate, Requested: input.Intent.Windows, Budget: input.Intent.Budget, Created: now}
+		order.Offer = createOffer(revision, *estimate, *input.Intent, now)
 	case "record_assignment":
 		if input.Assignment == nil {
 			return errors.New("Заполните задание.")

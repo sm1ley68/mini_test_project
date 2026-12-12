@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type FormEvent, type Ref } from "react";
 import {
   api, ApiError, leadNumber, message, money, timestamp,
   type Assignment, type Audit, type AuditRow, type BudgetPlan, type Lead, type Option, type OrderIntent, type RepeatPreview,
@@ -38,8 +38,15 @@ type OrderInput = {
   intent?: OrderIntent; choice?: Option; assignment?: Assignment; repeatDate?: string; repeatRate?: number;
 };
 
-export function OrderWorkspace({ lead, onUpdate, onLogout, onReload }: {
+export type OrderWorkspaceActions = {
+  prepareEstimate: () => void;
+  editInvoice: () => void;
+  syncAssignment: () => Promise<void>;
+};
+
+export function OrderWorkspace({ lead, onUpdate, onLogout, onReload, ref, onDeskFeedback }: {
   lead: Lead; onUpdate: (lead: Lead) => void; onLogout: () => void; onReload: () => void;
+  ref: Ref<OrderWorkspaceActions>; onDeskFeedback: (error: string, notice: string) => void;
 }) {
   const order = lead.order;
   const approved = order?.confirmations.at(-1);
@@ -59,6 +66,20 @@ export function OrderWorkspace({ lead, onUpdate, onLogout, onReload }: {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const composerHeading = useRef<HTMLHeadingElement>(null);
+  const invoiceInput = useRef<HTMLInputElement>(null);
+  const focusInvoice = useRef(false);
+
+  useEffect(() => {
+    if (composer !== undefined) composerHeading.current?.focus();
+  }, [composer]);
+
+  useEffect(() => {
+    if (editAssignment !== undefined && focusInvoice.current) {
+      invoiceInput.current?.focus();
+      focusInvoice.current = false;
+    }
+  }, [editAssignment]);
 
   function handleError(reason: unknown) {
     setError(message(reason));
@@ -66,7 +87,8 @@ export function OrderWorkspace({ lead, onUpdate, onLogout, onReload }: {
     if (reason instanceof ApiError && reason.status === 409) onReload();
   }
 
-  async function change(action: StaffAction, values: OrderInput, version = lead.version) {
+  async function change(action: StaffAction, values: OrderInput, version = lead.version, fromDesk = false) {
+    if (busy) return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -76,14 +98,20 @@ export function OrderWorkspace({ lead, onUpdate, onLogout, onReload }: {
       if (action === "publish_estimate") { setComposer(undefined); setPlan(undefined); }
       if (action === "record_assignment") setEditAssignment(undefined);
       if (action === "book_repeat") setRepeat(undefined);
-      setNotice({
+      const feedback = {
         publish_estimate: "Смета готова. Передайте ссылку клиенту.",
         record_assignment: "Переданные данные сохранены.",
         sync_assignment: "Задание обновлено по подтверждённой смете.",
         book_repeat: "Повторная запись отмечена.",
-      }[action]);
+      }[action];
+      if (fromDesk) {
+        const invoiceNote = updated.orderCheck?.invoiceDelta
+          ? " Сумма счёта всё ещё отличается." : "";
+        onDeskFeedback("", feedback + invoiceNote);
+      } else setNotice(feedback);
     } catch (reason) {
       handleError(reason);
+      if (fromDesk) onDeskFeedback(message(reason), "");
     } finally { setBusy(false); }
   }
 
@@ -137,6 +165,22 @@ export function OrderWorkspace({ lead, onUpdate, onLogout, onReload }: {
     setEditAssignment(lead.version);
   }
 
+  useImperativeHandle(ref, () => ({
+    prepareEstimate() {
+      if (busy) return;
+      if (composer === undefined) startEstimate();
+      else composerHeading.current?.focus();
+    },
+    editInvoice() {
+      if (busy) return;
+      if (editAssignment === undefined) {
+        focusInvoice.current = true;
+        startAssignment();
+      } else invoiceInput.current?.focus();
+    },
+    syncAssignment: () => change("sync_assignment", {}, lead.version, true),
+  }));
+
   function saveAssignment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (draftAssignment) void change("record_assignment", { assignment: draftAssignment }, editAssignment);
@@ -160,7 +204,7 @@ export function OrderWorkspace({ lead, onUpdate, onLogout, onReload }: {
     </p>}
     {canEdit && composer === undefined && <Button disabled={busy} onClick={startEstimate}>{offer ? "Подготовить новую версию" : "Подготовить смету"}</Button>}
     {composer !== undefined && <form className="order-sub" onSubmit={(event) => { event.preventDefault(); void preview(); }}>
-      <h4>Состав предложения</h4>
+      <h4 tabIndex={-1} ref={composerHeading}>Состав предложения</h4>
       <fieldset disabled={busy}>
         <BudgetFields intent={intent} onChange={(value) => { setIntent(value); setPlan(undefined); }} />
         <div className="controls">
@@ -226,7 +270,7 @@ export function OrderWorkspace({ lead, onUpdate, onLogout, onReload }: {
             value={draftAssignment.windows} onChange={(event) => setDraftAssignment({ ...draftAssignment, windows: Number(event.target.value) })} /></label>
           <label className="label"><span>Сумма в задании, ₽</span><input type="number" min={0} max={maxOrderRubles} step="0.01" required
             value={draftAssignment.total / 100} onChange={(event) => setDraftAssignment({ ...draftAssignment, total: Math.round(Number(event.target.value) * 100) })} /></label>
-          <label className="label"><span>Сумма счёта, ₽</span><input type="number" min={0} max={maxOrderRubles} step="0.01"
+          <label className="label"><span>Сумма счёта, ₽</span><input ref={invoiceInput} type="number" min={0} max={maxOrderRubles} step="0.01"
             value={draftAssignment.invoice == null ? "" : draftAssignment.invoice / 100} onChange={(event) =>
               setDraftAssignment({ ...draftAssignment, invoice: event.target.value ? Math.round(Number(event.target.value) * 100) : null })} /></label>
         </div>

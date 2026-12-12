@@ -115,6 +115,23 @@ func TestPolzaRequest(t *testing.T) {
 
 type failingExtractor struct{ t *testing.T }
 
+type fixedExtractor []Candidate
+
+func (extractor fixedExtractor) Extract(context.Context, Service, string, string) ([]Candidate, error) {
+	return []Candidate(extractor), nil
+}
+
+func TestModelKeepsFactsFromRules(t *testing.T) {
+	app := App{
+		ai:      fixedExtractor{{Key: "kind", Value: "renovation", Evidence: "строительная пыль"}},
+		aiSlots: make(chan struct{}, 1),
+	}
+	mode, fields := app.extractFields(context.Background(), presets()[0], "В квартире строительная пыль. Площадь 70 квадратов.", testDay)
+	if mode != "polza" || fields["kind"].Source != "model" || fields["area"].Value != "70" || fields["area"].Source != "rules" {
+		t.Fatalf("want type from the model and area from rules, got %s, %+v", mode, fields)
+	}
+}
+
 func (f failingExtractor) Extract(_ context.Context, _ Service, text, _ string) ([]Candidate, error) {
 	if strings.Contains(text, "fixture@example.test") || strings.Contains(text, "70001234567") {
 		f.t.Error("contact reached the model")

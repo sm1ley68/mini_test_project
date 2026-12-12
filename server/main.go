@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -14,6 +15,8 @@ import (
 	"syscall"
 	"time"
 	_ "time/tzdata"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func env(key, fallback string) string {
@@ -67,6 +70,27 @@ func run(log *slog.Logger) error {
 		store: store, location: location, password: sha256.Sum256([]byte(password)), sessionKey: secret[:],
 		secureCookies: os.Getenv("SECURE_COOKIES") == "true", logger: log, aiSlots: make(chan struct{}, 4),
 	}
+	if endpoint := os.Getenv("CRM_MCP_URL"); endpoint != "" {
+		target, err := url.Parse(endpoint)
+		if err != nil || target.Host == "" || target.User != nil || (target.Scheme != "https" && target.Scheme != "http") {
+			return errors.New("CRM_MCP_URL must be an absolute HTTP or HTTPS endpoint")
+		}
+		app.crm = newCRM(endpoint, os.Getenv("CRM_MCP_TOKEN"))
+		log.Info("External CRM MCP enabled")
+	} else if os.Getenv("CRM_MCP_DEMO") == "true" {
+		demoDB, err := pgxpool.New(ctx, dsn)
+		if err != nil {
+			return err
+		}
+		defer demoDB.Close()
+		crm, demoServer, err := startDemoCRM(&Store{db: demoDB}, location)
+		if err != nil {
+			return err
+		}
+		defer demoServer.Close()
+		app.crm = crm
+		log.Info("Demo CRM MCP enabled")
+	}
 	if key := os.Getenv("POLZA_API_KEY"); key != "" {
 		app.ai = Polza{
 			Key: key, URL: "https://polza.ai/api/v1/chat/completions",
@@ -83,6 +107,9 @@ func run(log *slog.Logger) error {
 		for {
 			if err := store.expireAnalyses(ctx); err != nil && ctx.Err() == nil {
 				log.Warn("Could not expire analyses", "error", err)
+			}
+			if err := store.expireAgentChats(ctx); err != nil && ctx.Err() == nil {
+				log.Warn("Could not expire agent chats", "error", err)
 			}
 			select {
 			case <-ctx.Done():
@@ -119,7 +146,7 @@ func spa(dir string) http.Handler {
 			return
 		}
 		path := r.URL.Path
-		if path == "/" || path == "/manager" || path == "/settings" || (strings.HasPrefix(path, "/request/") || strings.HasPrefix(path, "/estimate/")) {
+		if path == "/" || path == "/manager" || path == "/settings" || path == "/schedule" || (strings.HasPrefix(path, "/request/") || strings.HasPrefix(path, "/estimate/")) {
 			w.Header().Set("Cache-Control", "no-cache")
 			http.ServeFile(w, r, filepath.Join(dir, "index.html"))
 			return

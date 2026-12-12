@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"regexp"
@@ -24,6 +25,7 @@ import (
 type App struct {
 	store         *Store
 	ai            Extractor
+	crm           *crmClient
 	location      *time.Location
 	password      [32]byte
 	sessionKey    []byte
@@ -83,18 +85,25 @@ func (a *App) routes(frontend http.Handler) http.Handler {
 	mux.HandleFunc("GET /api/services", a.listServices)
 	mux.HandleFunc("POST /api/services/{id}/analysis", a.analyze)
 	mux.HandleFunc("POST /api/leads", a.submit)
+	mux.HandleFunc("POST /api/agent/chats", a.startAgentChat)
+	mux.HandleFunc("GET /api/agent/chats/{id}", a.getAgentChat)
+	mux.HandleFunc("POST /api/agent/chats/{id}/turn", a.advanceAgentChat)
 	mux.HandleFunc("POST /api/analyses/{id}/budget", a.budget)
 	mux.HandleFunc("GET /api/estimates/{token}", a.estimate)
 	mux.HandleFunc("POST /api/estimates/{token}/confirmation", a.confirmEstimate)
+	mux.HandleFunc("GET /api/estimates/{token}/visit", a.estimateVisit)
+	mux.HandleFunc("POST /api/estimates/{token}/visit", a.bookEstimateVisit)
 	mux.HandleFunc("GET /api/session", a.session)
 	mux.HandleFunc("POST /api/session", a.login)
 	mux.HandleFunc("DELETE /api/session", a.logout)
 	mux.HandleFunc("GET /api/manager/leads", a.manager(a.listLeads))
 	mux.HandleFunc("GET /api/manager/leads/{id}", a.manager(a.orderLead))
+	mux.HandleFunc("GET /api/manager/leads/{id}/visit", a.manager(a.managerVisit))
 	mux.HandleFunc("POST /api/manager/leads/{id}/order", a.manager(a.changeOrder))
 	mux.HandleFunc("POST /api/manager/leads/{id}/budget", a.manager(a.managerBudget))
 	mux.HandleFunc("GET /api/manager/leads/{id}/repeat", a.manager(a.repeatPreview))
 	mux.HandleFunc("GET /api/manager/order-audit", a.manager(a.auditOrders))
+	mux.HandleFunc("GET /api/manager/schedule", a.manager(a.managerSchedule))
 	mux.HandleFunc("PATCH /api/manager/leads/{id}", a.manager(a.patchLead))
 	mux.HandleFunc("PUT /api/manager/services/{id}", a.manager(a.putService))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
@@ -204,7 +213,7 @@ func (a *App) analyze(w http.ResponseWriter, r *http.Request) {
 	}
 	analysis := Analysis{ID: newUUID(), Service: service, Text: text, Date: a.today(), Mode: "manual", Fields: make(Fields)}
 	if service.ID == "cleaning" && !input.Manual {
-		analysis.Intent = inferIntent(text)
+		describeOrderRequest(&analysis)
 	}
 	if !input.Manual {
 		analysis.Mode, analysis.Fields = a.extractFields(r.Context(), service, text, analysis.Date)
@@ -221,20 +230,26 @@ func (a *App) analyze(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) extractFields(ctx context.Context, service Service, text, date string) (string, Fields) {
 	mode := "rules"
+	fields := validatedCandidates(service, ruleExtraction(service, text, date), text, date, "rules")
 	if a.ai != nil {
 		select {
 		case a.aiSlots <- struct{}{}:
 			result, err := a.ai.Extract(ctx, service, withoutContacts(text), date)
 			<-a.aiSlots
 			if err == nil {
-				return "polza", validatedCandidates(service, result, text, date, "model")
+				model := validatedCandidates(service, result, text, date, "model")
+				if len(model) > 0 {
+					maps.Copy(fields, model)
+					return "polza", fields
+				}
+			} else {
+				a.logger.Warn("Polza extraction fell back to rules", "error", err)
 			}
-			a.logger.Warn("Polza extraction fell back to rules", "error", err)
 		default:
 		}
 		mode = "fallback"
 	}
-	return mode, validatedCandidates(service, ruleExtraction(service, text, date), text, date, "rules")
+	return mode, fields
 }
 
 type leadReceipt struct {
@@ -283,17 +298,20 @@ func (a *App) submit(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	ready := summarize(draft.Service, fields).Ready
+	summary := summarize(draft.Service, fields)
 	order, err := submittedOrder(draft.Service, fields, input.Intent, input.Selection)
 	if err != nil {
 		problem(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	lead, err := a.store.createLead(r.Context(), Lead{
+	now := time.Now()
+	lead := Lead{
 		ID: draft.ID, Service: draft.Service, Text: draft.Text, Fields: fields,
 		Customer: input.Customer, Contact: input.Contact, Status: "new", Date: draft.Date, Mode: draft.Mode,
-		ReadyAtIntake: ready, Order: order, Events: []Event{{At: time.Now(), Action: "submitted"}},
-	})
+		ReadyAtIntake: summary.Ready, Order: order, Events: []Event{{At: now, Action: "submitted"}},
+	}
+	lead.ManagerReason = managerReason(draft, fields, input.Intent)
+	lead, err = a.store.createLead(r.Context(), lead)
 	if err != nil {
 		a.storeError(w, err)
 		return
