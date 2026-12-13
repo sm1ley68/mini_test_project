@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, display, leadNumber, message, money, timestamp, type Lead, type LeadAction, type AuditRow } from "./api";
 import { Alert, Button, FieldInput, Price, origin } from "./components";
 import { AuditReport, OrderWorkspace, type OrderWorkspaceActions } from "./OrderWorkspace";
@@ -16,6 +16,8 @@ const eventLabels: Record<Lead["events"][number]["action"], string> = {
 };
 const deskTabs = { actions: "Действия", estimate: "Смета", sources: "Источники" };
 const linkedLead = new URLSearchParams(location.search).get("lead") ?? "";
+const motionAllowed = () => window.matchMedia("(prefers-reduced-motion: no-preference)").matches;
+const settle = "cubic-bezier(.16, 1, .3, 1)";
 type DeskTab = keyof typeof deskTabs;
 const modeLabels = {
   polza: "Разбор через Polza.ai", rules: "Локальный разбор", manual: "Ручной ввод", fallback: "Локальный разбор при сбое ИИ",
@@ -142,6 +144,40 @@ export function Manager({ onLogout }: { onLogout: () => void }) {
   const [auditing, setAuditing] = useState(false);
   const [older, setOlder] = useState<Lead>();
   const detail = useRef<HTMLElement>(null);
+  const queue = useRef<HTMLDivElement>(null);
+  const previousQueue = useRef<Map<string, number>>(null);
+
+  function rememberQueue() {
+    const list = queue.current;
+    if (!list || !motionAllowed()) return;
+    const origin = list.getBoundingClientRect().top - list.scrollTop;
+    previousQueue.current = new Map(Array.from(list.querySelectorAll<HTMLButtonElement>("[data-lead-id]"), (row) =>
+      [row.dataset.leadId!, row.getBoundingClientRect().top - origin]));
+  }
+
+  useLayoutEffect(() => {
+    const previous = previousQueue.current;
+    previousQueue.current = null;
+    const list = queue.current;
+    if (!previous || !list || !motionAllowed()) return;
+    const bottom = list.scrollTop + list.clientHeight;
+    const visible = Array.from(list.querySelectorAll<HTMLButtonElement>("[data-lead-id]"))
+      .filter((row) => row.offsetTop < bottom && row.offsetTop + row.offsetHeight > list.scrollTop);
+    const effects: Animation[] = [];
+    for (const [index, row] of visible.entries()) {
+      const before = previous.get(row.dataset.leadId!);
+      if (before === undefined) {
+        effects.push(row.animate([{ opacity: .48, translate: "0 6px" }, { opacity: 1, translate: "0 0" }],
+          { duration: 205, delay: Math.min(index, 4) * 25, easing: settle, fill: "backwards" }));
+      } else {
+        const distance = Math.max(-48, Math.min(48, before - row.offsetTop));
+        if (Math.abs(distance) > 1) {
+          effects.push(row.animate([{ translate: `0 ${distance}px` }, { translate: "0 0" }], { duration: 230, easing: settle }));
+        }
+      }
+    }
+    return () => { effects.forEach((effect) => effect.cancel()); };
+  }, [filter, query, leads, older]);
 
   useEffect(() => {
     if (!linkedLead) return;
@@ -191,7 +227,7 @@ export function Manager({ onLogout }: { onLogout: () => void }) {
     setSelected(id);
     setPaused(false);
     if (window.matchMedia("(max-width: 760px)").matches) {
-      detail.current?.scrollIntoView({ block: "start" });
+      detail.current?.scrollIntoView({ block: "start", behavior: motionAllowed() ? "smooth" : "instant" });
     }
   }
 
@@ -223,7 +259,9 @@ export function Manager({ onLogout }: { onLogout: () => void }) {
       <div><p className="context">Кабинет менеджера</p><h1>Очередь заявок</h1></div>
       <div className="controls">
         <Button onClick={() => setRevision((value) => value + 1)} disabled={paused}>Обновить</Button>
-        <Button onClick={() => void checkOrders()} disabled={auditing}>{auditing ? "Проверяем…" : "Проверить заказы перед выездом"}</Button>
+        <Button onClick={() => void checkOrders()} disabled={auditing}>
+          {auditing ? <span className="motion-pending">Проверяем…</span> : "Проверить заказы перед выездом"}
+        </Button>
         <a className="button primary" href="/request/cleaning">Открыть диалог клиента</a>
       </div>
     </header>
@@ -235,16 +273,21 @@ export function Manager({ onLogout }: { onLogout: () => void }) {
           <div className="queue-title"><h2>Входящие</h2><span aria-label="Заявок в списке">{shown.length}</span></div>
           <label className="label"><span className="visually-hidden">Поиск по заявкам</span><input
             type="search" placeholder="Поиск по заявкам" value={query} onChange={(event) => {
+              rememberQueue();
               setQuery(event.target.value); setPaused(false);
             }} /></label>
           <div className="filters" aria-label="Статус заявки">{(Object.keys(filters) as Filter[]).map((key) =>
             <button type="button" className={key === filter ? "choice active" : "choice"} key={key}
-              aria-pressed={key === filter} onClick={() => { setFilter(key); setPaused(false); }}>{filters[key]}</button>)}
+              aria-pressed={key === filter} onClick={() => {
+                if (key !== filter) rememberQueue();
+                setFilter(key);
+                setPaused(false);
+              }}>{filters[key]}</button>)}
           </div>
         </div>
-        <div className="queue-list">
+        <div className="queue-list" ref={queue}>
           {shown.map((lead) => <button className={`queue-row ${lead.id === current?.id ? "selected" : ""}`} type="button"
-            key={lead.id} aria-pressed={lead.id === current?.id} onClick={() => choose(lead.id)}>
+            key={lead.id} data-lead-id={lead.id} aria-pressed={lead.id === current?.id} onClick={() => choose(lead.id)}>
             <span className={`queue-mark ${lead.orderCheck?.status === "mismatch" ? "review" : leadState(lead)}`} aria-hidden="true">
               {lead.customer.trim().slice(0, 1).toUpperCase()}
             </span>
@@ -255,7 +298,7 @@ export function Manager({ onLogout }: { onLogout: () => void }) {
             </span>
             <QueueStatus lead={lead} />
           </button>)}
-          {shown.length === 0 && <p className="empty">{!leads ? (error || "Загружаем заявки…") : all.length ? "Заявок по этому фильтру нет." : "Новые заявки появятся здесь."}</p>}
+          {shown.length === 0 && <p className="empty motion-result">{!leads ? (error || "Загружаем заявки…") : all.length ? "Заявок по этому фильтру нет." : "Новые заявки появятся здесь."}</p>}
         </div>
       </section>
       <section ref={detail} className="lead-stage" aria-label="Выжимка заявки">
@@ -305,6 +348,29 @@ function LeadDetail({ lead, onUpdate, onEdit, onLogout, onReload }: {
   const [clipboard, setClipboard] = useState("");
   const [deskTab, setDeskTab] = useState<DeskTab>("actions");
   const orderActions = useRef<OrderWorkspaceActions>(null);
+  const deskBody = useRef<HTMLDivElement>(null);
+  const previousDeskHeight = useRef<number>(null);
+
+  useLayoutEffect(() => {
+    const body = deskBody.current;
+    const from = previousDeskHeight.current;
+    previousDeskHeight.current = null;
+    if (!body || from === null || !motionAllowed()) return;
+    const to = body.offsetHeight;
+    if (Math.abs(from - to) < 2) return;
+    const effect = body.animate([
+      { height: `${from}px`, overflow: "clip" },
+      { height: `${to}px`, overflow: "clip" },
+    ], { duration: 255, easing: settle });
+    return () => effect.cancel();
+  }, [deskTab]);
+
+  function chooseDeskTab(tab: DeskTab) {
+    if (tab === deskTab) return;
+    if (motionAllowed() && deskBody.current) previousDeskHeight.current = deskBody.current.getBoundingClientRect().height;
+    if (editing) changeEditing(false);
+    setDeskTab(tab);
+  }
 
   function changeEditing(active: boolean) {
     if (active) setValues(Object.fromEntries(lead.service.fields.map((field) => [field.key, lead.fields[field.key]?.value ?? ""])));
@@ -478,77 +544,81 @@ function LeadDetail({ lead, onUpdate, onEdit, onLogout, onReload }: {
     </div>
     <aside className="lead-desk" id="lead-desk" aria-label="Панель заказа">
       <header className="desk-head"><h2>Панель заказа</h2><span>{leadNumber(lead.number)}</span></header>
-      <div className="desk-tabs" aria-label="Раздел панели заказа">
+      <div className="desk-tabs" data-current={deskTab} aria-label="Раздел панели заказа">
         {(Object.keys(deskTabs) as DeskTab[]).map((key) => <button type="button" key={key}
-          aria-pressed={deskTab === key} onClick={() => { if (key !== deskTab && editing) changeEditing(false); setDeskTab(key); }}>
+          aria-pressed={deskTab === key} onClick={() => chooseDeskTab(key)}>
           {deskTabs[key]}
         </button>)}
       </div>
       <Alert text={error} />
-      {deskTab === "actions" && <>
-        <div className={`desk-card ${audit?.status === "mismatch" || !lead.summary.ready ? "needs-review" : "is-action"}`}>
-          <h3>{actionTitle}</h3>
-          <p>{actionText}</p>
-          {approved && <ManagerVisit id={lead.id} />}
-          {audit?.status === "mismatch" && <p className="desk-delta">
-            {audit.windowDelta !== 0 && <span>{audit.windowDelta > 0 ? "+" : ""}{audit.windowDelta} окна</span>}
-            {audit.totalDelta !== 0 && <span>{audit.totalDelta > 0 ? "+" : ""}{money(audit.totalDelta)} по заданию</span>}
-            {audit.invoiceDelta != null && audit.invoiceDelta !== 0 && <span>{audit.invoiceDelta > 0 ? "+" : ""}{money(audit.invoiceDelta)} по счёту</span>}
-          </p>}
-          {!editing && primary && <div className="desk-next">
-            <Button kind="primary" disabled={busy} onClick={primary.run}>{primary.label}</Button>
-          </div>}
-          {audit?.status === "mismatch" && <a className="desk-link" href="#dispatch">К заданию бригады</a>}
-        </div>
-        {lead.service.id === "cleaning" && <div className="desk-card is-estimate">
-          <div className="desk-card-head">
-            <h3>{approved ? "Подтверждённая смета" : estimate ? "Смета на согласовании" : "Смета и сверка"}</h3>
-            {estimate && <strong>{money(estimate.total)}</strong>}
-          </div>
-          {estimate ? <p>{estimate.area} м² · окон {estimate.windows}{approved ? ` · версия ${approved.revision}` : ""}</p>
-            : <p>{lead.orderPlan?.overBy && !lead.orderPlan.fit
-              ? `Обязательный состав дороже бюджета на ${money(lead.orderPlan.overBy)}.`
-              : "Состав работ, версия сметы и задание бригаде."}</p>}
-          <a className="desk-link" href="#order-workspace">Перейти к смете и сверке</a>
-        </div>}
-        {editing ? <form onSubmit={(event) => { event.preventDefault(); void apply("edit"); }}>
-          <h3>Уточнить данные</h3>
-          <div className="input-grid">
-            {lead.service.fields.map((field) => <FieldInput key={field.key} field={field} date={lead.date}
-              value={values[field.key] ?? ""} detail={origin(lead.fields[field.key])}
-              onChange={(value) => setValues({ ...values, [field.key]: value })} />)}
-          </div>
-          <div className="controls"><Button type="submit" kind="primary" disabled={busy}>Сохранить</Button>
-            <Button onClick={() => changeEditing(false)} disabled={busy}>Отмена</Button></div>
-        </form> : <div className="controls desk-controls">
-          {lead.status !== "closed" && <>
-            {canTake && primary?.label !== "Взять в работу" &&
-              <Button disabled={busy} onClick={() => void apply("accept")}>Взять в работу</Button>}
-            {!lead.summary.ready && lead.status === "new" &&
-              <Button disabled={busy} onClick={() => void apply("clarify")}>Отметить запрос уточнений</Button>}
-            {primary?.label !== "Внести ответ клиента" &&
-              <Button disabled={busy} onClick={() => changeEditing(true)}>Уточнить данные</Button>}
-            <Button kind="text" disabled={busy} onClick={() => void apply("close")}>Закрыть заявку</Button>
+      <div className="desk-tab-body" ref={deskBody}>
+        <div className="desk-tab-pane" key={deskTab}>
+          {deskTab === "actions" && <>
+            <div className={`desk-card ${audit?.status === "mismatch" || !lead.summary.ready ? "needs-review" : "is-action"}`}>
+              <h3>{actionTitle}</h3>
+              <p>{actionText}</p>
+              {approved && <ManagerVisit id={lead.id} />}
+              {audit?.status === "mismatch" && <p className="desk-delta">
+                {audit.windowDelta !== 0 && <span>{audit.windowDelta > 0 ? "+" : ""}{audit.windowDelta} окна</span>}
+                {audit.totalDelta !== 0 && <span>{audit.totalDelta > 0 ? "+" : ""}{money(audit.totalDelta)} по заданию</span>}
+                {audit.invoiceDelta != null && audit.invoiceDelta !== 0 && <span>{audit.invoiceDelta > 0 ? "+" : ""}{money(audit.invoiceDelta)} по счёту</span>}
+              </p>}
+              {!editing && primary && <div className="desk-next">
+                <Button kind="primary" disabled={busy} onClick={primary.run}>{primary.label}</Button>
+              </div>}
+              {audit?.status === "mismatch" && <a className="desk-link" href="#dispatch">К заданию бригады</a>}
+            </div>
+            {lead.service.id === "cleaning" && <div className="desk-card is-estimate">
+              <div className="desk-card-head">
+                <h3>{approved ? "Подтверждённая смета" : estimate ? "Смета на согласовании" : "Смета и сверка"}</h3>
+                {estimate && <strong>{money(estimate.total)}</strong>}
+              </div>
+              {estimate ? <p>{estimate.area} м² · окон {estimate.windows}{approved ? ` · версия ${approved.revision}` : ""}</p>
+                : <p>{lead.orderPlan?.overBy && !lead.orderPlan.fit
+                  ? `Обязательный состав дороже бюджета на ${money(lead.orderPlan.overBy)}.`
+                  : "Состав работ, версия сметы и задание бригаде."}</p>}
+              <a className="desk-link" href="#order-workspace">Перейти к смете и сверке</a>
+            </div>}
+            {editing ? <form className="manager-reveal" onSubmit={(event) => { event.preventDefault(); void apply("edit"); }}>
+              <h3>Уточнить данные</h3>
+              <div className="input-grid">
+                {lead.service.fields.map((field) => <FieldInput key={field.key} field={field} date={lead.date}
+                  value={values[field.key] ?? ""} detail={origin(lead.fields[field.key])}
+                  onChange={(value) => setValues({ ...values, [field.key]: value })} />)}
+              </div>
+              <div className="controls"><Button type="submit" kind="primary" disabled={busy}>Сохранить</Button>
+                <Button onClick={() => changeEditing(false)} disabled={busy}>Отмена</Button></div>
+            </form> : <div className="controls desk-controls">
+              {lead.status !== "closed" && <>
+                {canTake && primary?.label !== "Взять в работу" &&
+                  <Button disabled={busy} onClick={() => void apply("accept")}>Взять в работу</Button>}
+                {!lead.summary.ready && lead.status === "new" &&
+                  <Button disabled={busy} onClick={() => void apply("clarify")}>Отметить запрос уточнений</Button>}
+                {primary?.label !== "Внести ответ клиента" &&
+                  <Button disabled={busy} onClick={() => changeEditing(true)}>Уточнить данные</Button>}
+                <Button kind="text" disabled={busy} onClick={() => void apply("close")}>Закрыть заявку</Button>
+              </>}
+              <Button kind="text" onClick={() => void copy(false)}>Скопировать выжимку</Button>
+            </div>}
           </>}
-          <Button kind="text" onClick={() => void copy(false)}>Скопировать выжимку</Button>
-        </div>}
-      </>}
-      {deskTab === "estimate" && <div className="desk-card is-estimate">
-        <h3>{approved ? "Подтверждённая смета" : estimate ? "Смета на согласовании" : "Текущая оценка"}</h3>
-        {estimate
-          ? <><p className="desk-value">{money(estimate.total)}</p><p>{estimate.area} м² · окон {estimate.windows}</p></>
-          : <p>{lead.summary.quote ? money(lead.summary.quote.total) : "Цена пока не рассчитана."}</p>}
-        {lead.service.id === "cleaning" && <a className="desk-link" href="#order-workspace">Открыть состав и версии</a>}
-      </div>}
-      {deskTab === "sources" && <div className="desk-card is-source">
-        <h3>Источники заявки</h3>
-        <p>{modeLabels[lead.mode]}</p>
-        <a className="desk-link" href="#lead-source">Читать запрос клиента</a>
-        <a className="desk-link" href="#lead-history">Перейти к истории</a>
-      </div>}
+          {deskTab === "estimate" && <div className="desk-card is-estimate">
+            <h3>{approved ? "Подтверждённая смета" : estimate ? "Смета на согласовании" : "Текущая оценка"}</h3>
+            {estimate
+              ? <><p className="desk-value">{money(estimate.total)}</p><p>{estimate.area} м² · окон {estimate.windows}</p></>
+              : <p>{lead.summary.quote ? money(lead.summary.quote.total) : "Цена пока не рассчитана."}</p>}
+            {lead.service.id === "cleaning" && <a className="desk-link" href="#order-workspace">Открыть состав и версии</a>}
+          </div>}
+          {deskTab === "sources" && <div className="desk-card is-source">
+            <h3>Источники заявки</h3>
+            <p>{modeLabels[lead.mode]}</p>
+            <a className="desk-link" href="#lead-source">Читать запрос клиента</a>
+            <a className="desk-link" href="#lead-history">Перейти к истории</a>
+          </div>}
+        </div>
+      </div>
       {clipboard && <label className="label copy-box"><span>Текст для копирования</span>
         <textarea readOnly value={clipboard} onFocus={(event) => event.target.select()} /></label>}
-      {notice && <p className="notice positive" role="status">{notice}</p>}
+      {notice && <p className="notice positive manager-reveal" role="status">{notice}</p>}
     </aside>
   </article>;
 }

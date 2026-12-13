@@ -12,6 +12,7 @@ import { Automation } from "./Automation";
 import "@fontsource-variable/golos-text";
 import "./style.css";
 import "./workspace.css";
+import "./motion.css";
 
 const path = window.location.pathname.replace(/\/$/, "") || "/";
 const isManager = path === "/manager";

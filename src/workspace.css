@@ -15,8 +15,6 @@
 .nav { gap: 5px; }
 .tab[aria-current] { background: var(--desk); color: var(--desk-ink); }
 .tab:not([aria-current]):hover { background: var(--mint); }
-.button { transition: background-color 140ms, border-color 140ms, color 140ms, transform 140ms; }
-.button:not(:disabled):active { transform: translateY(1px); }
 .client-side { background: var(--desk); border-color: var(--desk); color: var(--desk-ink); }
 .client-side .muted, .client-side .field-list li span { color: #d6dfd8; }
 .client-side .field-list li { border-color: #445457; }
@@ -29,14 +27,7 @@
   padding-inline: clamp(14px, 2.45vw, 40px);
 }
 .shell-workspace { padding-top: clamp(16px, 2vw, 28px); }
-.journal {
-  min-width: 0;
-  animation: journal-in 270ms ease-out both;
-}
-@keyframes journal-in {
-  from { opacity: 0; transform: translateY(3px); }
-  to { opacity: 1; transform: translateY(0); }
-}
+.journal { min-width: 0; }
 .page-head.journal-head { margin-bottom: 16px; }
 .journal-head h1 { font-size: clamp(1.95rem, 3.4vw, 3.15rem); margin: 0; }
 .journal-head .controls { margin-top: 0; }
@@ -243,11 +234,6 @@
   .brand-icon { width: 28px; height: 28px; }
   .lead-desk .input-grid { grid-template-columns: minmax(0, 1fr); }
   .journal-head .controls { align-items: stretch; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .journal { animation: none; }
-  .button { transition: none; }
-  .button:not(:disabled):active { transform: none; }
 }
 .desk-next { margin-top: 11px; }
 .lead-desk .desk-next .button.primary {

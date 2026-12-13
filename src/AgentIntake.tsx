@@ -155,9 +155,9 @@ export function AgentIntake({ service }: { service: Service }) {
     <div className="agent-layout">
       <section className="panel pad agent-dialog" aria-label="Диалог с помощником">
         <Alert text={error} />
-        {loading && <p className="muted">Загружаем диалог…</p>}
+        {loading && <p className="muted motion-pending" role="status">Загружаем диалог…</p>}
         {!loading && !chat && <form onSubmit={start}>
-          <div className="agent-message agent-message-bot">
+          <div className="agent-message agent-message-bot agent-current">
             <h2>Что нужно сделать?</h2>
             <p>{cleaning ? "Напишите, какая уборка нужна и что для вас важно. Например, укажите площадь, окна или бюджет."
               : "Напишите, что произошло с устройством. Если знаете модель, добавьте её в запрос."}</p>
@@ -176,7 +176,7 @@ export function AgentIntake({ service }: { service: Service }) {
             {chat.messages.map((entry, index) => <div key={index} className={`agent-message ${entry.role === "agent" ? "agent-message-bot" : "agent-message-client"}`}>
               <span>{entry.role === "agent" ? "Помощник" : "Вы"}</span><p>{entry.text}</p>
             </div>)}
-            <div className="agent-message agent-message-bot">
+            <div className="agent-message agent-message-bot agent-current" key={`prompt-${chat.version}`}>
               <span>Помощник</span><h2 tabIndex={-1} ref={promptHeading}>{prompt.text}</h2>
               {prompt.estimate && <div className="agent-estimate">
                 {prompt.fullTotal && prompt.fullTotal > prompt.estimate.total
@@ -264,7 +264,7 @@ export function AgentIntake({ service }: { service: Service }) {
             </form> : <div className="controls">
               <Button kind="text" disabled={busy} onClick={() => { setRevisionText(chat.request); setRevising(true); }}>Изменить запрос</Button>
             </div>}
-          {busy && <p className="muted side-note" role="status">Помощник обрабатывает ответ…</p>}
+          {busy && <p className="muted side-note motion-pending" role="status">Помощник обрабатывает ответ…</p>}
         </>}
       </section>
       <aside className="panel pad client-side" aria-label="Условия">

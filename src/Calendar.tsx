@@ -71,7 +71,7 @@ export function Calendar() {
       </div>
       <p className="muted">{zone}</p>
     </div>}
-    {busy && <p className="notice" role="status">Загружаем расписание…</p>}
+    {busy && <p className="notice motion-pending" role="status">Загружаем расписание…</p>}
     {!busy && !error && agenda?.enabled && <div className="calendar-grid">
       {days.map((day) => <section key={day} className="calendar-day panel">
         <h2>{calendarDate(day, true)}</h2>

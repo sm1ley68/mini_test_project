@@ -16,7 +16,7 @@ export function AuditStatus({ audit }: { audit: Audit }) {
 }
 
 export function AuditReport({ rows, onChoose }: { rows: AuditRow[]; onChoose: (id: string) => void }) {
-  return <section className="panel pad order-audit" aria-label="Сверка открытых заказов">
+  return <section className="panel pad order-audit motion-result" aria-label="Сверка открытых заказов">
     <h2>Сверка открытых заказов</h2>
     <div className="audit-counts">
       <span>Совпали <strong>{rows.filter((row) => row.audit.status === "match").length}</strong></span>
@@ -207,7 +207,7 @@ export function OrderWorkspace({ lead, onUpdate, onLogout, onReload, ref, onDesk
       Обязательные работы дороже бюджета. Полный состав превышает лимит на {money(lead.orderPlan.overBy)}.
     </p>}
     {canEdit && composer === undefined && <Button disabled={busy} onClick={startEstimate}>{offer ? "Подготовить новую версию" : "Подготовить смету"}</Button>}
-    {composer !== undefined && <form className="order-sub" onSubmit={(event) => { event.preventDefault(); void preview(); }}>
+    {composer !== undefined && <form className="order-sub manager-reveal" onSubmit={(event) => { event.preventDefault(); void preview(); }}>
       <h4 tabIndex={-1} ref={composerHeading}>Состав предложения</h4>
       <fieldset disabled={busy}>
         <BudgetFields intent={intent} onChange={(value) => { setIntent(value); setPlan(undefined); }} />
@@ -217,13 +217,13 @@ export function OrderWorkspace({ lead, onUpdate, onLogout, onReload, ref, onDesk
         </div>
       </fieldset>
       {plan && !plan.full && <p className="notice">Уточните площадь и вид уборки, чтобы рассчитать смету.</p>}
-      {plan?.full && <div className="quote">
+      {plan?.full && <div className="quote manager-reveal">
         <strong>Полный заказ · {money(plan.full.total)}</strong>
         <EstimateLines estimate={plan.full} />
         {plan.overBy > 0 && <p>Выше бюджета на {money(plan.overBy)}. Клиент увидит это перед подтверждением.</p>}
         <Button disabled={busy} onClick={() => void change("publish_estimate", { intent, choice: "full" }, composer)}>Создать ссылку на полный заказ</Button>
       </div>}
-      {plan?.fit && <div className="quote">
+      {plan?.fit && <div className="quote manager-reveal">
         <strong>Вариант в бюджете · {money(plan.fit.total)}</strong>
         <EstimateLines estimate={plan.fit} />
         <Button kind="primary" disabled={busy} onClick={() => void change("publish_estimate", { intent, choice: "fit" }, composer)}>Создать ссылку на смету в бюджете</Button>
@@ -273,7 +273,7 @@ export function OrderWorkspace({ lead, onUpdate, onLogout, onReload, ref, onDesk
         {check?.assignmentMismatch && <Button kind="primary" disabled={busy}
           onClick={() => void change("sync_assignment", {})}>Обновить задание по смете</Button>}
       </div>}
-      {editAssignment !== undefined && draftAssignment && <form onSubmit={saveAssignment} className="order-sub">
+      {editAssignment !== undefined && draftAssignment && <form onSubmit={saveAssignment} className="order-sub manager-reveal">
         <h4>Фактические данные перед выездом</h4>
         <div className="input-grid">
           <label className="label"><span>Вид уборки в задании</span><select required value={draftAssignment.kind}
@@ -313,7 +313,7 @@ export function OrderWorkspace({ lead, onUpdate, onLogout, onReload, ref, onDesk
         <p key={line.code} className="muted">{line.label} · {line.count} {line.unit}</p>)}
       {canEdit && deferred.reminder && !deferred.booked && !repeat &&
         <Button disabled={busy} onClick={() => void prepareRepeat()}>Подготовить повторное предложение</Button>}
-      {repeat && <form onSubmit={(event) => {
+      {repeat && <form className="manager-reveal" onSubmit={(event) => {
         event.preventDefault();
         void change("book_repeat", { repeatDate, repeatRate: repeat.rate });
       }}>

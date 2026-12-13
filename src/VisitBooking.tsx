@@ -82,7 +82,8 @@ export function VisitPicker({ token }: { token: string }) {
   const timeZone = view?.timeZone ?? "Europe/Moscow";
   const days = [...new Set(view?.slots?.map((slot) => businessDay(slot.start, timeZone)))];
   const slots = view?.slots?.filter((slot) => businessDay(slot.start, timeZone) === day) ?? [];
-  if (view?.booking) return <section className="visit-panel notice positive" aria-label="Запись на выезд" role="status">
+  if (view?.booking) return <section className="visit-panel notice positive visit-confirmed" aria-label="Запись на выезд" role="status">
+    <span className="visit-success-mark" aria-hidden="true">✓</span>
     <h3>Выезд забронирован</h3>
     <p>{visitDates(view.booking, timeZone)} · {view.booking.slot.crew}</p>
   </section>;
@@ -95,7 +96,7 @@ export function VisitPicker({ token }: { token: string }) {
       Уборка займёт около <strong>{durationLabel(view.durationMinutes)}</strong>. Время в пути учтено в расписании бригады.
     </p>}
     <Alert text={error} />
-    {loading && <p className="muted" role="status">Проверяем свободное время в CRM…</p>}
+    {loading && <p className="muted motion-pending" role="status">Проверяем свободное время в CRM…</p>}
     {view?.range && <label className="label visit-date">
       <span>Искать с даты</span>
       <input type="date" min={view.today} max={view.lastDay} value={from || view.range.from} disabled={loading || busy}

@@ -260,7 +260,7 @@ export function Automation() {
             </div>
           </form>
         </section>}
-        {editable && report && <section className="panel pad automation-report">
+        {editable && report && <section className="panel pad automation-report motion-result" key={report.id}>
           <div className="automation-rule-head"><div><h2>Проверка на истории</h2>
             <p className="muted">Новых автоматических расчётов · {unlocked}. Прайс {report.tariffVersion}. Проверено прошлых заявок · {comparisons.length}.</p>
           </div><Button kind="primary" disabled={busy} onClick={() => void run(async () => {

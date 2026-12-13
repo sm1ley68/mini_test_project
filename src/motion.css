@@ -1,0 +1,170 @@
+.queue-list, .queue-row { position: relative; }
+.queue-row::before {
+  position: absolute;
+  inset: 9px auto 9px 0;
+  width: 3px;
+  border-radius: 2px;
+  background: #8580a3;
+  opacity: 0;
+  content: "";
+}
+.queue-row.selected::before { opacity: 1; }
+
+.desk-tabs { position: relative; }
+.desk-tabs[data-current="estimate"] { --desk-tab: 1; }
+.desk-tabs[data-current="sources"] { --desk-tab: 2; }
+.desk-tabs::after {
+  position: absolute;
+  inset-inline-start: calc(3px + var(--desk-tab, 0) * (100% - 3px) / 3);
+  inset-block-end: 3px;
+  width: calc((100% - 12px) / 3);
+  height: 2px;
+  border-radius: 0 0 6px 6px;
+  background: #899e53;
+  pointer-events: none;
+  content: "";
+}
+.desk-tab-pane { display: flow-root; }
+
+.journal details > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  list-style: none;
+  cursor: pointer;
+}
+.journal details > summary::-webkit-details-marker { display: none; }
+.journal details > summary::before {
+  align-self: center;
+  flex: 0 0 6px;
+  height: 6px;
+  border-block-start: 1.5px solid currentColor;
+  border-inline-end: 1.5px solid currentColor;
+  rotate: 45deg;
+  content: "";
+}
+.journal details[open] > summary::before { rotate: 135deg; }
+
+.motion-pending { display: flex; align-items: center; gap: 9px; }
+.motion-pending::before {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 12px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  content: "";
+}
+
+.visit-confirmed {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 11px;
+  align-items: start;
+}
+.visit-confirmed h3 { margin: 0; align-self: center; }
+.visit-confirmed p { grid-column: 2; }
+.visit-success-mark {
+  grid-row: span 2;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--green);
+  color: var(--desk-ink);
+  font-weight: 780;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:has(.shell-workspace) { scroll-behavior: smooth; }
+
+  :root {
+    --motion-settle: cubic-bezier(.16, 1, .3, 1);
+    --motion-press: cubic-bezier(.2, .7, .3, 1);
+  }
+
+  @keyframes motion-reveal {
+    from { opacity: var(--motion-start-opacity, .42); translate: 0 var(--motion-distance, 7px); }
+    to { opacity: 1; translate: 0 0; }
+  }
+  @keyframes motion-confirm {
+    from { scale: .66; }
+    70% { scale: 1.12; }
+    to { scale: 1; }
+  }
+  @keyframes motion-spin { to { rotate: 1turn; } }
+
+  .page-head h1 {
+    --motion-distance: 10px;
+    animation: motion-reveal 360ms var(--motion-settle) backwards;
+  }
+  .page-head h1 + p {
+    animation: motion-reveal 265ms var(--motion-settle) 45ms backwards;
+  }
+  .agent-current, .lead-document, .lead-desk, .motion-result, .estimate-page {
+    animation: motion-reveal 260ms var(--motion-settle) backwards;
+  }
+  .agent-current { --motion-start-opacity: .55; }
+  .lead-document, .lead-desk { --motion-start-opacity: .64; }
+  .lead-desk { animation-delay: 42ms; }
+  .desk-tab-pane, .manager-reveal {
+    --motion-distance: 5px;
+    --motion-start-opacity: .62;
+    animation: motion-reveal 205ms var(--motion-settle) backwards;
+  }
+  .desk-tabs::after { transition: inset-inline-start 245ms var(--motion-settle); }
+  .journal details > summary::before { transition: rotate 190ms var(--motion-settle); }
+  .readiness-meter i { transition: width 350ms var(--motion-settle); }
+  .audit-counts > span {
+    --motion-distance: 4px;
+    animation: motion-reveal 210ms var(--motion-settle) var(--motion-stagger, 25ms) backwards;
+  }
+  .audit-counts > :nth-child(2) { --motion-stagger: 60ms; }
+  .audit-counts > :nth-child(3) { --motion-stagger: 95ms; }
+  .visit-confirmed { animation: motion-reveal 275ms var(--motion-settle) backwards; }
+  .visit-success-mark { animation: motion-confirm 325ms var(--motion-settle) 40ms backwards; }
+  .motion-pending::before { animation: motion-spin 780ms linear infinite; }
+
+  .calendar-day, .automation-counts > strong, .visit-slots > .visit-slot:nth-of-type(-n + 4) {
+    --motion-distance: 5px;
+    animation: motion-reveal 235ms var(--motion-settle) var(--motion-stagger, 0ms) backwards;
+  }
+  .calendar-day:nth-child(2), .automation-counts > :nth-child(2), .visit-slot:nth-of-type(2) { --motion-stagger: 32ms; }
+  .calendar-day:nth-child(3), .automation-counts > :nth-child(3), .visit-slot:nth-of-type(3) { --motion-stagger: 64ms; }
+  .calendar-day:nth-child(4), .visit-slot:nth-of-type(4) { --motion-stagger: 96ms; }
+  .calendar-day:nth-child(5) { --motion-stagger: 128ms; }
+  .calendar-day:nth-child(6) { --motion-stagger: 160ms; }
+  .calendar-day:nth-child(7) { --motion-stagger: 192ms; }
+
+  .journal details[open] > :not(summary), .automation-examples details[open] > :not(summary) {
+    --motion-distance: 4px;
+    animation: motion-reveal 190ms var(--motion-settle) backwards;
+  }
+  @supports selector(details::details-content) and (interpolate-size: allow-keywords) {
+    .journal details { interpolate-size: allow-keywords; }
+    .journal details::details-content {
+      block-size: 0;
+      opacity: 0;
+      overflow: clip;
+      transition: block-size 240ms var(--motion-settle), opacity 175ms, content-visibility 240ms allow-discrete;
+    }
+    .journal details[open]::details-content { block-size: auto; opacity: 1; }
+    .journal details[open] > :not(summary) { animation: none; }
+  }
+  .button, .tab, .choice, .visit-slot, .queue-row, .automation-group, .desk-tabs button {
+    transition: background-color 155ms, border-color 155ms, color 155ms, box-shadow 155ms, scale 135ms var(--motion-press), translate 150ms var(--motion-press);
+  }
+  .queue-row::before { scale: 1 .55; transition: opacity 155ms, scale 195ms var(--motion-settle); }
+  .queue-row.selected::before { scale: 1; }
+  .brand-icon i { transform-origin: left center; transition: scale 210ms var(--motion-settle); }
+  .label > :is(input, select, textarea) { transition: border-color 155ms, background-color 155ms; }
+  .label > :is(input, select, textarea):focus { border-color: #6f9084; }
+
+  @media (hover: hover) and (pointer: fine) {
+    .button.primary:not(:disabled):hover { translate: 0 -1px; box-shadow: 0 3px 8px #13272524; }
+    .brand:hover .brand-icon i:nth-child(2) { scale: 1.18 1; }
+    .brand:hover .brand-icon i:nth-child(3) { scale: 1.38 1; }
+  }
+  .button:not(:disabled):active { scale: .98; translate: 0 1px; }
+}
