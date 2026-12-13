@@ -1,7 +1,7 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, message, type VisitBooking, type VisitView } from "./api";
-import { Alert, Button } from "./components";
-import { UpdateIndicator } from "./motion";
+import { Alert, Button, CustomerAction } from "./components";
+import { focusWithoutJump, UpdateIndicator } from "./motion";
 
 export function businessDay(value: string, timeZone: string) {
   return new Intl.DateTimeFormat("sv-SE", { timeZone, dateStyle: "short" }).format(new Date(value));
@@ -38,6 +38,8 @@ export function VisitPicker({ token }: { token: string }) {
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const confirmedHeading = useRef<HTMLHeadingElement>(null);
+  const justBooked = useRef(false);
   const path = `/estimates/${token}/visit`;
 
   useEffect(() => {
@@ -59,6 +61,12 @@ export function VisitPicker({ token }: { token: string }) {
     return () => { active = false; };
   }, [path, from, revision]);
 
+  useEffect(() => {
+    if (!view?.booking || !justBooked.current) return;
+    justBooked.current = false;
+    focusWithoutJump(confirmedHeading.current, "center");
+  }, [view?.booking]);
+
   function refresh(start = from, clearError = true) {
     setLoading(true);
     if (clearError) setError("");
@@ -73,6 +81,7 @@ export function VisitPicker({ token }: { token: string }) {
     setError("");
     try {
       const booking = await api<VisitBooking>(path, "POST", { slotId: slotID });
+      justBooked.current = true;
       setView({ ...view, booking });
     } catch (failure) {
       setError(message(failure));
@@ -83,9 +92,10 @@ export function VisitPicker({ token }: { token: string }) {
   const timeZone = view?.timeZone ?? "Europe/Moscow";
   const days = [...new Set(view?.slots?.map((slot) => businessDay(slot.start, timeZone)))];
   const slots = view?.slots?.filter((slot) => businessDay(slot.start, timeZone) === day) ?? [];
+  const choice = slots.find((slot) => slot.id === slotID);
   if (view?.booking) return <section className="visit-panel notice positive visit-confirmed" aria-label="Запись на выезд" role="status">
     <span className="visit-success-mark" aria-hidden="true">✓</span>
-    <h3>Выезд забронирован</h3>
+    <h3 ref={confirmedHeading} tabIndex={-1}>Выезд забронирован</h3>
     <p>{visitDates(view.booking, timeZone)} · {view.booking.slot.crew}</p>
   </section>;
   if (view && !view.enabled) return <p className="notice">Время визита согласует менеджер.</p>;
@@ -120,9 +130,8 @@ export function VisitPicker({ token }: { token: string }) {
             <span><strong>{visitHours(slot.start, slot.end, timeZone)}</strong> <small>{slot.crew}</small></span>
           </label>)}
         </fieldset>
-        <div className="controls"><Button type="submit" kind="primary" disabled={!slotID || pending}>
-          Забронировать выезд
-        </Button></div>
+        <CustomerAction label="Забронировать выезд" caption={choice ? calendarDate(day, true) : "Запись на выезд"}
+          detail={choice ? visitHours(choice.start, choice.end, timeZone) : "Выберите время"} disabled={!choice || pending} />
       </form>)}
     {error && !loading && <Button onClick={() => refresh()}>Обновить время</Button>}
   </section>;

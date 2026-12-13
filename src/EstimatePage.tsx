@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, leadNumber, message, money, type EstimateView } from "./api";
 import { EstimateLines } from "./Budget";
-import { Alert, Button } from "./components";
+import { Alert, CustomerAction } from "./components";
 import { SmoothRegion, UpdateIndicator } from "./motion";
 import { VisitPicker } from "./VisitBooking";
 
@@ -66,7 +66,7 @@ export function EstimatePage({ token }: { token: string }) {
             </label>}
           </>}
           <p className="muted order-copy">Подтвердите состав и цену.</p>
-          <Button type="submit" kind="primary" disabled={busy}>Подтвердить смету</Button>
+          <CustomerAction label="Подтвердить смету" caption="Сумма сметы" detail={money(offer.estimate.total)} disabled={busy} />
         </form>}
         {offer.state === "confirmed" && <>
           {offer.reminder && <p className="notice">Дата напоминания — {offer.reminder.split("-").reverse().join(".")}.</p>}

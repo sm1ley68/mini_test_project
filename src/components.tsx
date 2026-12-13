@@ -17,6 +17,15 @@ export function Alert({ text }: { text: string }) {
   return text ? <p className="alert" role="alert">{text}</p> : null;
 }
 
+export function CustomerAction({ label, detail, caption, disabled }: {
+  label: string; detail: string; caption: string; disabled: boolean;
+}) {
+  return <div className="customer-action">
+    <div className="customer-action-detail"><small>{caption}</small><strong>{detail}</strong></div>
+    <Button type="submit" kind="primary" disabled={disabled}>{label}</Button>
+  </div>;
+}
+
 export function Price({ service, quote, baseOnly }: { service: Service; quote: Quote | null; baseOnly?: boolean }) {
   if (service.policy === "diagnosis") {
     return <div className="quote"><strong>Цена после диагностики</strong><p>Мастер согласует стоимость после осмотра.</p></div>;

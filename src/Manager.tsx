@@ -5,9 +5,11 @@ import { AuditReport, OrderWorkspace, type OrderWorkspaceActions } from "./Order
 import { ManagerVisit } from "./VisitBooking";
 import { motionAllowed, settle, SmoothRegion, UpdateIndicator } from "./motion";
 
-type Filter = "all" | "ready" | "review" | "approved" | "accepted" | "closed";
-type LeadState = Exclude<Filter, "all" | "approved">;
-const filters: Record<Filter, string> = { all: "Все", ready: "Готовы", review: "Нужно решение", approved: "Смета согласована", accepted: "В работе", closed: "Закрыты" };
+type Filter = "all" | "ready" | "review" | "waiting" | "approved" | "accepted" | "closed";
+const filters: Record<Filter, string> = {
+  all: "Все", review: "Нужно решение", waiting: "Ждут клиента", approved: "Смета согласована",
+  ready: "Готовы", accepted: "В работе", closed: "Закрыты",
+};
 const eventLabels: Record<Lead["events"][number]["action"], string> = {
   submitted: "Заявка получена", edit: "Параметры уточнены", accept: "Взята в работу",
   clarify: "Запрошено уточнение", close: "Закрыта", reopen: "Возвращена в очередь",
@@ -16,80 +18,48 @@ const eventLabels: Record<Lead["events"][number]["action"], string> = {
   book_repeat: "Зафиксирован повторный визит",
 };
 const deskTabs = { actions: "Действия", estimate: "Смета", sources: "Источники" };
-const linkedLead = new URLSearchParams(location.search).get("lead") ?? "";
+const leadFromURL = () => new URLSearchParams(location.search).get("lead") ?? "";
+const narrowQueue = () => window.matchMedia("(max-width: 760px)").matches;
 type DeskTab = keyof typeof deskTabs;
 const modeLabels = {
   polza: "Разбор через Polza.ai", rules: "Локальный разбор", manual: "Ручной ввод", fallback: "Локальный разбор при сбое ИИ",
 };
 
-function leadState(lead: Lead): LeadState {
-  if (lead.status === "accepted" || lead.status === "closed") return lead.status;
-  return lead.summary.ready ? "ready" : "review";
-}
+const workflow = {
+  budget: { label: "Нужно согласовать бюджет", tone: "wait", filter: "review" },
+  assignment: { label: "Расхождение в задании", tone: "wait", filter: "review" },
+  invoice: { label: "Расхождение в счёте", tone: "wait", filter: "review" },
+  approval: { label: "Ждёт подтверждения сметы", tone: "waiting", filter: "waiting" },
+  approved: { label: "Смета согласована", tone: "good", filter: "approved" },
+  answer: { label: "Ждёт ответа", tone: "waiting", filter: "waiting" },
+  missing: { label: "Нужно уточнить данные", tone: "wait", filter: "review" },
+  decision: { label: "Нужно решение", tone: "wait", filter: "review" },
+  ready: { label: "Готова к работе", tone: "good", filter: "ready" },
+  accepted: { label: "В работе", tone: "good", filter: "accepted" },
+  closed: { label: "Закрыта", tone: "", filter: "closed" },
+} as const satisfies Record<string, { label: string; tone: string; filter: Filter }>;
 
-function Status({ lead }: { lead: Lead }) {
-  const state = leadState(lead);
-  const title = lead.status === "waiting" ? "Ждёт ответа" : {
-    ready: "Готова к работе", review: "Нужно уточнить", accepted: "В работе", closed: "Закрыта",
-  }[state];
-  return <span className={`status ${state === "ready" ? "good" : state === "review" ? "wait" : ""}`}>{title}</span>;
-}
-
-function currentConfirmed(lead: Lead) {
+function workflowState(lead: Lead): keyof typeof workflow {
+  if (lead.status === "closed") return "closed";
+  if (lead.orderCheck?.assignmentMismatch) return "assignment";
+  if (lead.orderCheck?.invoiceDelta) return "invoice";
   const revision = lead.order?.offer?.revision;
-  return revision !== undefined && lead.order?.confirmations.at(-1)?.revision === revision;
+  if (revision !== undefined) return lead.order?.confirmations.at(-1)?.revision === revision ? "approved" : "approval";
+  if (lead.orderPlan?.overBy && !lead.orderPlan.fit) return "budget";
+  if (lead.status === "waiting") return "answer";
+  if (!lead.summary.ready) return "missing";
+  if (lead.status === "accepted") return "accepted";
+  if (lead.managerReason) return "decision";
+  return "ready";
 }
 
-function needsManager(lead: Lead) {
-  return lead.status !== "closed" && (lead.orderCheck?.status === "mismatch" ||
-    (!lead.order?.offer && (!!lead.managerReason || !lead.summary.ready)));
-}
-
-function matchesFilter(lead: Lead, filter: Filter) {
-  if (filter === "all") return true;
-  if (filter === "approved") return lead.status !== "closed" && currentConfirmed(lead);
-  if (filter === "review") return needsManager(lead);
-  return leadState(lead) === filter;
-}
-
-function QueueStatus({ lead }: { lead: Lead }) {
-  const check = lead.orderCheck;
-  if (lead.status !== "closed" && check?.status === "mismatch") {
-    return <span className="status wait">Есть расхождение</span>;
-  }
-  if (lead.status !== "closed" && currentConfirmed(lead) && lead.autoConfirmed) {
-    return <span className="status good">Смета согласована</span>;
-  }
-  if (lead.status !== "closed" && check?.status === "match") {
-    return <span className="status good">Сверено</span>;
-  }
-  if (lead.status !== "closed" && lead.order?.offer && check?.status === "review") {
-    return <span className="status waiting">Ждёт подтверждения</span>;
-  }
-  if (lead.status !== "closed" && lead.managerReason) return <span className="status wait">Нужно решение</span>;
-  return <Status lead={lead} />;
+function WorkflowBadge({ state }: { state: keyof typeof workflow }) {
+  const { label, tone } = workflow[state];
+  return <span className={`status workflow-status ${tone}`}>{label}</span>;
 }
 
 function missingLabels(lead: Lead) {
   return lead.service.fields.filter((field) => lead.summary.missing.includes(field.key)).map((field) => field.label);
-}
-
-function nextStep(lead: Lead) {
-  if (lead.status === "closed") return "Заявка закрыта.";
-  if (!lead.order?.offer && lead.managerReason) return lead.managerReason;
-  if (!lead.summary.ready) return "Уточнить у клиента: " + missingLabels(lead).join(", ").toLowerCase() + ".";
-  if (lead.order) {
-    if (lead.orderCheck?.status === "mismatch") return "Сверить задание и счёт с подтверждённой сметой.";
-    if (!lead.order.offer) {
-      if (lead.orderPlan?.overBy && !lead.orderPlan.fit) return "Согласовать бюджет или состав — обязательные работы дороже.";
-      return "Проверить бюджет и подготовить смету для клиента.";
-    }
-    if (lead.order.offer.revision !== lead.order.confirmations.at(-1)?.revision) return "Получить подтверждение клиента по ссылке.";
-    return "Сверить задание бригаде и проверить время выезда в панели заказа.";
-  }
-  if (lead.service.policy === "diagnosis") return "Подтвердить приём устройства и предложить диагностику.";
-  if (!lead.summary.quote) return "Проверить актуальную ставку и согласовать условия с клиентом.";
-  return "Проверить свободное время, подтвердить ориентир и согласовать визит.";
 }
 
 function requestSummary(lead: Lead) {
@@ -135,7 +105,9 @@ export function Login({ onLogin }: { onLogin: () => void }) {
 export function Manager({ onLogout }: { onLogout: () => void }) {
   const [leads, setLeads] = useState<Lead[]>();
   const [error, setError] = useState("");
-  const [selected, setSelected] = useState(linkedLead);
+  const [selected, setSelected] = useState(leadFromURL);
+  const [opened, setOpened] = useState(leadFromURL);
+  const [openError, setOpenError] = useState<{ id: string; message: string }>();
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
   const [revision, setRevision] = useState(0);
@@ -146,6 +118,7 @@ export function Manager({ onLogout }: { onLogout: () => void }) {
   const detail = useRef<HTMLElement>(null);
   const queue = useRef<HTMLDivElement>(null);
   const previousQueue = useRef<Map<string, number>>(null);
+  const showingDetail = useRef(false);
 
   function rememberQueue() {
     const list = queue.current;
@@ -179,16 +152,42 @@ export function Manager({ onLogout }: { onLogout: () => void }) {
     return () => { effects.forEach((effect) => effect.cancel()); };
   }, [filter, query, leads, older]);
 
+  const needsLinkedLead = !!opened && older?.id !== opened && !leads?.some((lead) => lead.id === opened);
   useEffect(() => {
-    if (!linkedLead) return;
+    if (!needsLinkedLead) return;
     let active = true;
-    api<Lead>(`/manager/leads/${encodeURIComponent(linkedLead)}`).then((lead) => {
+    api<Lead>(`/manager/leads/${encodeURIComponent(opened)}`).then((lead) => {
       if (active) setOlder(lead);
     }).catch((failure) => {
-      if (active && failure instanceof ApiError && failure.status === 401) onLogout();
+      if (!active) return;
+      if (failure instanceof ApiError && failure.status === 401) onLogout();
+      else setOpenError({ id: opened, message: message(failure) });
     });
     return () => { active = false; };
-  }, [onLogout]);
+  }, [opened, needsLinkedLead, onLogout]);
+
+  useEffect(() => {
+    function restoreSelection() {
+      const id = leadFromURL();
+      setOpened(id);
+      if (id) setSelected(id);
+      setPaused(false);
+    }
+    window.addEventListener("popstate", restoreSelection);
+    return () => window.removeEventListener("popstate", restoreSelection);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (narrowQueue()) {
+      if (opened) {
+        window.scrollTo({ top: 0, behavior: "instant" });
+        detail.current?.focus({ preventScroll: true });
+      } else if (showingDetail.current) {
+        queue.current?.querySelector<HTMLButtonElement>(".selected")?.focus({ preventScroll: true });
+      }
+    }
+    showingDetail.current = !!opened;
+  }, [opened]);
 
   useEffect(() => {
     if (paused) return;
@@ -215,10 +214,12 @@ export function Manager({ onLogout }: { onLogout: () => void }) {
   const visible = older && !all.some((item) => item.id === older.id) ? [...all, older] : all;
   const needle = query.trim().toLowerCase();
   const shown = visible.filter((lead) =>
-    matchesFilter(lead, filter) &&
+    (filter === "all" || workflow[workflowState(lead)].filter === filter) &&
     [String(lead.number), lead.service.name, lead.customer, lead.text].some((value) => value.toLowerCase().includes(needle)),
   );
-  const current = shown.find((lead) => lead.id === selected) ?? shown[0];
+  const current = opened
+    ? visible.find((lead) => lead.id === opened)
+    : shown.find((lead) => lead.id === selected) ?? shown[0];
   const readyAtIntake = all.filter((lead) => lead.readyAtIntake).length;
   const clarifications = all.reduce((sum, lead) => sum + lead.clarifications, 0);
   const autoConfirmed = all.filter((lead) => lead.autoConfirmed).length;
@@ -226,9 +227,28 @@ export function Manager({ onLogout }: { onLogout: () => void }) {
   function choose(id: string) {
     setSelected(id);
     setPaused(false);
-    if (window.matchMedia("(max-width: 760px)").matches) {
-      detail.current?.scrollIntoView({ block: "start", behavior: motionAllowed() ? "smooth" : "instant" });
+    const mobile = narrowQueue();
+    if ((!mobile && !opened) || opened === id) return;
+    const url = new URL(location.href);
+    url.searchParams.set("lead", id);
+    url.hash = "";
+    if (mobile && !opened) history.pushState({ fromQueue: true }, "", url);
+    else history.replaceState(history.state, "", url);
+    setOpenError(undefined);
+    setOpened(id);
+  }
+
+  function backToQueue() {
+    setPaused(false);
+    if (history.state?.fromQueue) {
+      history.back();
+      return;
     }
+    const url = new URL(location.href);
+    url.searchParams.delete("lead");
+    url.hash = "";
+    history.replaceState(null, "", url);
+    setOpened("");
   }
 
   async function checkOrders() {
@@ -254,15 +274,15 @@ export function Manager({ onLogout }: { onLogout: () => void }) {
 
   const readyPercent = all.length ? Math.round(100 * readyAtIntake / all.length) : 0;
 
-  return <div className="journal">
+  return <div className="journal" data-detail={!!opened}>
     <header className="page-head journal-head">
       <div><p className="context">Кабинет менеджера</p><h1>Очередь заявок</h1></div>
       <div className="controls">
         <Button onClick={() => setRevision((value) => value + 1)} disabled={paused}>Обновить</Button>
-        <Button onClick={() => void checkOrders()} disabled={auditing}>
+        <Button kind="primary" onClick={() => void checkOrders()} disabled={auditing}>
           Проверить заказы перед выездом
         </Button>
-        <a className="button primary" href="/request/cleaning">Открыть диалог клиента</a>
+        <a className="button text" href="/request/cleaning">Диалог клиента</a>
       </div>
     </header>
     <Alert text={error} />
@@ -277,34 +297,46 @@ export function Manager({ onLogout }: { onLogout: () => void }) {
           <label className="label"><span className="visually-hidden">Поиск по заявкам</span><input
             type="search" placeholder="Поиск по заявкам" value={query} onChange={(event) => {
               rememberQueue();
+              if (opened) backToQueue();
               setQuery(event.target.value); setPaused(false);
             }} /></label>
           <div className="filters" aria-label="Статус заявки">{(Object.keys(filters) as Filter[]).map((key) =>
             <button type="button" className={key === filter ? "choice active" : "choice"} key={key}
               aria-pressed={key === filter} onClick={() => {
                 if (key !== filter) rememberQueue();
+                if (opened) backToQueue();
                 setFilter(key);
                 setPaused(false);
               }}>{filters[key]}</button>)}
           </div>
         </div>
         <div className="queue-list" ref={queue}>
-          {shown.map((lead) => <button className={`queue-row ${lead.id === current?.id ? "selected" : ""}`} type="button"
-            key={lead.id} data-lead-id={lead.id} aria-pressed={lead.id === current?.id} onClick={() => choose(lead.id)}>
-            <span className={`queue-mark ${lead.orderCheck?.status === "mismatch" ? "review" : leadState(lead)}`} aria-hidden="true">
-              {lead.customer.trim().slice(0, 1).toUpperCase()}
-            </span>
-            <span className="queue-row-body">
-              <strong>{lead.customer}</strong>
-              <span>{lead.service.name}</span>
-              <small>{leadNumber(lead.number)} · {timestamp(lead.created)}</small>
-            </span>
-            <QueueStatus lead={lead} />
-          </button>)}
+          {shown.map((lead) => {
+            const state = workflowState(lead);
+            return <button className={`queue-row ${lead.id === current?.id ? "selected" : ""}`} type="button"
+              key={lead.id} data-lead-id={lead.id} aria-pressed={lead.id === current?.id} onClick={() => choose(lead.id)}>
+              <span className={`queue-mark ${workflow[state].tone}`} aria-hidden="true">
+                {lead.customer.trim().slice(0, 1).toUpperCase()}
+              </span>
+              <span className="queue-row-body">
+                <strong>{lead.customer}</strong>
+                <span>{lead.service.name}</span>
+                <small>{leadNumber(lead.number)} · {timestamp(lead.created)}</small>
+              </span>
+              <WorkflowBadge state={state} />
+            </button>;
+          })}
           {shown.length === 0 && <p className="empty motion-result">{!leads ? (error || "Загружаем заявки…") : all.length ? "Заявок по этому фильтру нет." : "Новые заявки появятся здесь."}</p>}
         </div>
       </section>
-      <section ref={detail} className="lead-stage" aria-label="Выжимка заявки">
+      <section ref={detail} className="lead-stage" aria-label="Выжимка заявки" tabIndex={-1}>
+        {opened && <div className="mobile-order-top">
+          <Button kind="text" onClick={backToQueue}>← К очереди</Button>
+          {current && <header>
+            <p className="context">{leadNumber(current.number)} · {current.service.name}</p>
+            <h1>{current.customer}</h1>
+          </header>}
+        </div>}
         {current ? <LeadDetail key={current.id} lead={current} onEdit={setPaused}
           onLogout={onLogout} onReload={() => { setPaused(false); setRevision((value) => value + 1); }}
           onUpdate={(result) => {
@@ -317,7 +349,9 @@ export function Manager({ onLogout }: { onLogout: () => void }) {
               }));
             }
           }} />
-          : <p className="panel empty">Выжимка откроется здесь. <a href="/">Открыть форму клиента</a></p>}
+          : opened
+            ? <p className="panel empty" role="status">{openError?.id === opened ? openError.message : "Загружаем заявку…"}</p>
+            : <p className="panel empty">Выжимка откроется здесь. <a href="/">Открыть форму клиента</a></p>}
       </section>
     </div>
     {leads && <details className="journal-summary">
@@ -402,7 +436,7 @@ function LeadDetail({ lead, onUpdate, onEdit, onLogout, onReload }: {
         ...missingLabels(lead).map((label) => "• " + label)].join("\n")
       : [`Заявка ${leadNumber(lead.number)} · ${lead.customer} · ${lead.contact}`,
         requestSummary(lead), price,
-        nextStep(lead)].join("\n");
+        actionText].filter(Boolean).join("\n");
     await copyText(text, questions ? "Вопросы скопированы." : "Выжимка скопирована.");
   }
 
@@ -428,68 +462,160 @@ function LeadDetail({ lead, onUpdate, onEdit, onLogout, onReload }: {
 
   const approved = lead.order?.confirmations.at(-1);
   const audit = lead.orderCheck;
-  const estimate = approved?.estimate ?? lead.order?.offer?.estimate;
   const offer = lead.order?.offer;
+  const shownApproval = approved?.revision === offer?.revision ? approved : undefined;
+  const estimate = offer?.estimate ?? approved?.estimate;
   const assignment = lead.order?.assignment;
-  const pending = offer && offer.revision !== approved?.revision;
   const canTake = lead.summary.ready && lead.status !== "accepted" && lead.status !== "closed";
+  const state = workflowState(lead);
+  const plan = lead.orderPlan;
+  const intent = lead.order?.intent;
 
-  let actionTitle = "Что делать сейчас";
-  let actionText = nextStep(lead);
+  let actionTitle = "Следующий шаг";
+  let actionText = "";
   let primary: { label: string; run: () => void } | undefined;
 
-  if (lead.status === "closed") {
+  if (state === "closed") {
+    actionText = "При необходимости верните заявку в очередь.";
     primary = { label: "Вернуть в очередь", run: () => void apply("reopen") };
-  } else if (approved && assignment && audit?.assignmentMismatch) {
-    actionTitle = "Расхождение перед выездом";
-    actionText = `Клиент согласовал мойку окон · ${approved.estimate.windows} шт. за ${money(approved.estimate.total)}. В задании · ${assignment.windows} шт. за ${money(assignment.total)}.`;
+  } else if (state === "assignment" && approved && assignment) {
+    actionTitle = "Сверьте состав перед выездом";
+    actionText = audit?.windowDelta
+      ? `Окон в смете — ${approved.estimate.windows}, в задании — ${assignment.windows}. Сумма сметы ${money(approved.estimate.total)}, в задании ${money(assignment.total)}.`
+      : audit?.notes.join(" ") || "Задание отличается от согласованной сметы.";
     primary = { label: "Обновить задание по смете", run: () => void syncFromDesk() };
-  } else if (approved && assignment?.invoice != null && audit?.invoiceDelta) {
-    actionTitle = "Счёт отличается от сметы";
+  } else if (state === "invoice" && approved && assignment?.invoice != null) {
+    actionTitle = "Проверьте выставленный счёт";
     actionText = `В счёте ${money(assignment.invoice)}, клиент подтвердил ${money(approved.estimate.total)}. Сверьте счёт и внесите фактическую сумму.`;
     primary = { label: "Сверить сумму счёта", run: () => orderActions.current?.editInvoice() };
-  } else if (!lead.summary.ready) {
-    actionTitle = "Нужно уточнить заявку";
-    primary = lead.status === "waiting"
+  } else if (state === "budget" && plan?.full && intent) {
+    actionTitle = "Согласуйте цену или объём работ";
+    actionText = "Обязательные работы дороже бюджета. Подготовьте новый вариант после разговора с клиентом.";
+    primary = { label: "Открыть расчёт", run: () => orderActions.current?.prepareEstimate() };
+  } else if (state === "missing" || state === "answer") {
+    actionTitle = state === "answer" ? "Внесите данные после ответа клиента" : "Уточните данные у клиента";
+    actionText = missingLabels(lead).join(", ") || lead.managerReason || "Проверьте данные заявки.";
+    primary = state === "answer"
       ? { label: "Внести ответ клиента", run: () => changeEditing(true) }
       : { label: "Скопировать вопросы", run: () => void copy(true) };
-  } else if (pending) {
-    actionTitle = "Ожидаем подтверждения";
+  } else if (state === "approval" && offer) {
+    actionTitle = offer.automatic ? "Дождитесь ответа клиента" : "Отправьте клиенту смету";
     actionText = offer.automatic ? "Клиент уже получил смету и может подтвердить её сам."
       : "Отправьте клиенту ссылку, чтобы он подтвердил состав работ и цену.";
     if (!offer.automatic) primary = { label: "Скопировать ссылку на смету", run: () => {
       const url = new URL("/estimate/" + offer.token, location.origin);
       void copyText(url.href, "Ссылка на смету скопирована.");
     } };
-  } else if (approved) {
-    actionTitle = "Смета согласована";
+  } else if (state === "approved") {
+    actionTitle = "Проверьте запись на выезд";
     actionText = lead.autoConfirmed ? "Клиент подтвердил цену самостоятельно." : "Клиент подтвердил состав и стоимость.";
-  } else if (needsManager(lead) && lead.managerReason) {
-    actionTitle = "Нужно решение менеджера";
-    const plan = lead.orderPlan;
-    const intent = lead.order?.intent;
-    actionText = plan?.full && plan.overBy && !plan.fit && intent
-      ? `Полный состав стоит ${money(plan.full.total)} при бюджете ${money(intent.budget)}. Согласуйте цену или объём.`
-      : lead.managerReason;
+  } else if (state === "decision" && lead.service.policy !== "diagnosis") {
+    actionTitle = "Подготовьте предложение для клиента";
+    actionText = lead.managerReason ?? "";
     if (lead.service.id === "cleaning" && lead.summary.quote
       && ((!lead.oven && !lead.extras?.length) || lead.order?.extras?.length || lead.order?.oven)) {
       primary = { label: "Открыть расчёт", run: () => orderActions.current?.prepareEstimate() };
+    } else {
+      primary = { label: "Скопировать данные для оценки", run: () => void copy(false) };
     }
   } else if (lead.service.id === "cleaning" && !offer && lead.summary.quote) {
     actionText = "Составьте предложение по запросу клиента. Затем сможете отправить ссылку для подтверждения.";
     primary = { label: "Подготовить смету", run: () => orderActions.current?.prepareEstimate() };
   } else if (canTake) {
+    actionText = lead.service.policy === "diagnosis" ? "Свяжитесь с клиентом и согласуйте диагностику." : "Проверьте данные и примите заявку.";
     primary = { label: "Взять в работу", run: () => void apply("accept") };
+  } else {
+    actionText = lead.service.policy === "diagnosis" ? "Согласуйте с клиентом диагностику и её условия." : "Согласуйте с клиентом дальнейшие действия.";
   }
 
   return <article className="lead-layout">
+    <aside className="lead-desk" id="lead-desk" aria-label="Панель заказа">
+      <header className="desk-head"><h2>Панель заказа</h2><WorkflowBadge state={state} /></header>
+      <div className="desk-tabs" data-current={deskTab} aria-label="Раздел панели заказа">
+        {(Object.keys(deskTabs) as DeskTab[]).map((key) => <button type="button" key={key}
+          aria-pressed={deskTab === key} onClick={() => chooseDeskTab(key)}>
+          {deskTabs[key]}
+        </button>)}
+      </div>
+      <Alert text={error} />
+      <SmoothRegion className="desk-tab-body">
+        <div className="desk-tab-pane" key={deskTab}>
+          {deskTab === "actions" && <>
+            <div className={`desk-card ${workflow[state].tone === "wait" ? "needs-review" : "is-action"}`}>
+              <h3>{actionTitle}</h3>
+              <p>{actionText}</p>
+              {state === "budget" && plan?.full && intent && <dl className="budget-gap">
+                <div><dt>Бюджет</dt><dd>{money(intent.budget)}</dd></div>
+                <div><dt>Полный заказ</dt><dd>{money(plan.full.total)}</dd></div>
+                <div><dt>Сверх бюджета</dt><dd>+{money(plan.overBy)}</dd></div>
+              </dl>}
+              {approved && <ManagerVisit id={lead.id} />}
+              {audit?.status === "mismatch" && <p className="desk-delta">
+                {audit.windowDelta !== 0 && <span>{audit.windowDelta > 0 ? "+" : ""}{audit.windowDelta} окна</span>}
+                {audit.totalDelta !== 0 && <span>{audit.totalDelta > 0 ? "+" : ""}{money(audit.totalDelta)} по заданию</span>}
+                {audit.invoiceDelta != null && audit.invoiceDelta !== 0 && <span>{audit.invoiceDelta > 0 ? "+" : ""}{money(audit.invoiceDelta)} по счёту</span>}
+              </p>}
+              {!editing && primary && <div className="desk-next">
+                <Button kind="primary" disabled={busy} onClick={primary.run}>{primary.label}</Button>
+              </div>}
+              {audit?.status === "mismatch" && <a className="desk-link" href="#dispatch">К заданию бригады</a>}
+            </div>
+            {lead.service.id === "cleaning" && state !== "budget" && <div className="desk-card is-estimate">
+              <div className="desk-card-head">
+                <h3>{shownApproval ? "Подтверждённая смета" : estimate ? "Смета на согласовании" : "Смета и сверка"}</h3>
+                {estimate && <strong>{money(estimate.total)}</strong>}
+              </div>
+              {estimate ? <p>{estimate.area} м² · окон {estimate.windows}{offer ? ` · версия ${offer.revision}` : ""}</p>
+                : <p>Состав работ, версия сметы и задание бригаде.</p>}
+              <a className="desk-link" href="#order-workspace">Перейти к смете и сверке</a>
+            </div>}
+            {editing ? <form className="manager-reveal" onSubmit={(event) => { event.preventDefault(); void apply("edit"); }}>
+              <h3>Уточнить данные</h3>
+              <div className="input-grid">
+                {lead.service.fields.map((field) => <FieldInput key={field.key} field={field} date={lead.date}
+                  value={values[field.key] ?? ""} detail={origin(lead.fields[field.key])}
+                  onChange={(value) => setValues({ ...values, [field.key]: value })} />)}
+              </div>
+              <div className="controls"><Button type="submit" kind="primary" disabled={busy}>Сохранить</Button>
+                <Button onClick={() => changeEditing(false)} disabled={busy}>Отмена</Button></div>
+            </form> : <div className="controls desk-controls">
+              {lead.status !== "closed" && <>
+                {canTake && primary?.label !== "Взять в работу" &&
+                  <Button disabled={busy} onClick={() => void apply("accept")}>Взять в работу</Button>}
+                {state === "missing" && lead.status === "new" &&
+                  <Button disabled={busy} onClick={() => void apply("clarify")}>Отметить запрос уточнений</Button>}
+                {primary?.label !== "Внести ответ клиента" &&
+                  <Button disabled={busy} onClick={() => changeEditing(true)}>Уточнить данные</Button>}
+                <Button kind="text" disabled={busy} onClick={() => void apply("close")}>Закрыть заявку</Button>
+              </>}
+              <Button kind="text" onClick={() => void copy(false)}>Скопировать выжимку</Button>
+            </div>}
+          </>}
+          {deskTab === "estimate" && <div className="desk-card is-estimate">
+            <h3>{shownApproval ? "Подтверждённая смета" : estimate ? "Смета на согласовании" : "Текущая оценка"}</h3>
+            {estimate
+              ? <><p className="desk-value">{money(estimate.total)}</p><p>{estimate.area} м² · окон {estimate.windows}</p></>
+              : <p>{lead.summary.quote ? money(lead.summary.quote.total) : "Цена пока не рассчитана."}</p>}
+            {lead.service.id === "cleaning" && <a className="desk-link" href="#order-workspace">Открыть состав и версии</a>}
+          </div>}
+          {deskTab === "sources" && <div className="desk-card is-source">
+            <h3>Источники заявки</h3>
+            <p>{modeLabels[lead.mode]}</p>
+            <a className="desk-link" href="#lead-source">Читать запрос клиента</a>
+            <a className="desk-link" href="#lead-history">Перейти к истории</a>
+          </div>}
+        </div>
+      </SmoothRegion>
+      {clipboard && <label className="label copy-box"><span>Текст для копирования</span>
+        <textarea readOnly value={clipboard} onFocus={(event) => event.target.select()} /></label>}
+      {notice && <p className="notice positive manager-reveal" role="status">{notice}</p>}
+    </aside>
     <div className="lead-document panel pad">
       <div className="detail-head"><div className="detail-title">
         <p className="context">{leadNumber(lead.number)} · {lead.customer}</p>
         <h2>{lead.service.name}</h2>
-      </div><Status lead={lead} /></div>
+      </div></div>
       <p className="lead-meta">{timestamp(lead.created)} <span aria-hidden="true">·</span> {modeLabels[lead.mode]}</p>
-      <a className="mobile-desk-link" href="#lead-desk">К действиям по заявке</a>
       <div className="lead-request" id="lead-source">
         <h3>Запрос клиента</h3>
         <p>{lead.text || "Клиент заполнил поля вручную."}</p>
@@ -502,7 +628,7 @@ function LeadDetail({ lead, onUpdate, onEdit, onLogout, onReload }: {
             const entry = lead.fields[field.key];
             return (entry?.value || field.required) && <tr key={field.key}>
               <th scope="row">{field.label}</th>
-              <td>{entry?.value ? display(field, entry.value) : <span className="status wait">Нужно уточнить</span>}
+              <td>{entry?.value ? display(field, entry.value) : <span className="muted">Не указано</span>}
                 {entry?.value && <small>{origin(entry)}</small>}
               </td>
             </tr>;
@@ -527,83 +653,5 @@ function LeadDetail({ lead, onUpdate, onEdit, onLogout, onReload }: {
       {lead.service.id === "cleaning" && <OrderWorkspace lead={lead} onUpdate={onUpdate} onLogout={onLogout} onReload={onReload}
         ref={orderActions} onDeskFeedback={(failure, feedback) => { setError(failure); setNotice(feedback); }} />}
     </div>
-    <aside className="lead-desk" id="lead-desk" aria-label="Панель заказа">
-      <header className="desk-head"><h2>Панель заказа</h2><span>{leadNumber(lead.number)}</span></header>
-      <div className="desk-tabs" data-current={deskTab} aria-label="Раздел панели заказа">
-        {(Object.keys(deskTabs) as DeskTab[]).map((key) => <button type="button" key={key}
-          aria-pressed={deskTab === key} onClick={() => chooseDeskTab(key)}>
-          {deskTabs[key]}
-        </button>)}
-      </div>
-      <Alert text={error} />
-      <SmoothRegion className="desk-tab-body">
-        <div className="desk-tab-pane" key={deskTab}>
-          {deskTab === "actions" && <>
-            <div className={`desk-card ${audit?.status === "mismatch" || !lead.summary.ready ? "needs-review" : "is-action"}`}>
-              <h3>{actionTitle}</h3>
-              <p>{actionText}</p>
-              {approved && <ManagerVisit id={lead.id} />}
-              {audit?.status === "mismatch" && <p className="desk-delta">
-                {audit.windowDelta !== 0 && <span>{audit.windowDelta > 0 ? "+" : ""}{audit.windowDelta} окна</span>}
-                {audit.totalDelta !== 0 && <span>{audit.totalDelta > 0 ? "+" : ""}{money(audit.totalDelta)} по заданию</span>}
-                {audit.invoiceDelta != null && audit.invoiceDelta !== 0 && <span>{audit.invoiceDelta > 0 ? "+" : ""}{money(audit.invoiceDelta)} по счёту</span>}
-              </p>}
-              {!editing && primary && <div className="desk-next">
-                <Button kind="primary" disabled={busy} onClick={primary.run}>{primary.label}</Button>
-              </div>}
-              {audit?.status === "mismatch" && <a className="desk-link" href="#dispatch">К заданию бригады</a>}
-            </div>
-            {lead.service.id === "cleaning" && <div className="desk-card is-estimate">
-              <div className="desk-card-head">
-                <h3>{approved ? "Подтверждённая смета" : estimate ? "Смета на согласовании" : "Смета и сверка"}</h3>
-                {estimate && <strong>{money(estimate.total)}</strong>}
-              </div>
-              {estimate ? <p>{estimate.area} м² · окон {estimate.windows}{approved ? ` · версия ${approved.revision}` : ""}</p>
-                : <p>{lead.orderPlan?.overBy && !lead.orderPlan.fit
-                  ? `Обязательный состав дороже бюджета на ${money(lead.orderPlan.overBy)}.`
-                  : "Состав работ, версия сметы и задание бригаде."}</p>}
-              <a className="desk-link" href="#order-workspace">Перейти к смете и сверке</a>
-            </div>}
-            {editing ? <form className="manager-reveal" onSubmit={(event) => { event.preventDefault(); void apply("edit"); }}>
-              <h3>Уточнить данные</h3>
-              <div className="input-grid">
-                {lead.service.fields.map((field) => <FieldInput key={field.key} field={field} date={lead.date}
-                  value={values[field.key] ?? ""} detail={origin(lead.fields[field.key])}
-                  onChange={(value) => setValues({ ...values, [field.key]: value })} />)}
-              </div>
-              <div className="controls"><Button type="submit" kind="primary" disabled={busy}>Сохранить</Button>
-                <Button onClick={() => changeEditing(false)} disabled={busy}>Отмена</Button></div>
-            </form> : <div className="controls desk-controls">
-              {lead.status !== "closed" && <>
-                {canTake && primary?.label !== "Взять в работу" &&
-                  <Button disabled={busy} onClick={() => void apply("accept")}>Взять в работу</Button>}
-                {!lead.summary.ready && lead.status === "new" &&
-                  <Button disabled={busy} onClick={() => void apply("clarify")}>Отметить запрос уточнений</Button>}
-                {primary?.label !== "Внести ответ клиента" &&
-                  <Button disabled={busy} onClick={() => changeEditing(true)}>Уточнить данные</Button>}
-                <Button kind="text" disabled={busy} onClick={() => void apply("close")}>Закрыть заявку</Button>
-              </>}
-              <Button kind="text" onClick={() => void copy(false)}>Скопировать выжимку</Button>
-            </div>}
-          </>}
-          {deskTab === "estimate" && <div className="desk-card is-estimate">
-            <h3>{approved ? "Подтверждённая смета" : estimate ? "Смета на согласовании" : "Текущая оценка"}</h3>
-            {estimate
-              ? <><p className="desk-value">{money(estimate.total)}</p><p>{estimate.area} м² · окон {estimate.windows}</p></>
-              : <p>{lead.summary.quote ? money(lead.summary.quote.total) : "Цена пока не рассчитана."}</p>}
-            {lead.service.id === "cleaning" && <a className="desk-link" href="#order-workspace">Открыть состав и версии</a>}
-          </div>}
-          {deskTab === "sources" && <div className="desk-card is-source">
-            <h3>Источники заявки</h3>
-            <p>{modeLabels[lead.mode]}</p>
-            <a className="desk-link" href="#lead-source">Читать запрос клиента</a>
-            <a className="desk-link" href="#lead-history">Перейти к истории</a>
-          </div>}
-        </div>
-      </SmoothRegion>
-      {clipboard && <label className="label copy-box"><span>Текст для копирования</span>
-        <textarea readOnly value={clipboard} onFocus={(event) => event.target.select()} /></label>}
-      {notice && <p className="notice positive manager-reveal" role="status">{notice}</p>}
-    </aside>
   </article>;
 }

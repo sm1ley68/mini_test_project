@@ -73,12 +73,12 @@ export function OrderWorkspace({ lead, onUpdate, onLogout, onReload, ref, onDesk
   const focusInvoice = useRef(false);
 
   useEffect(() => {
-    if (composer !== undefined) focusWithoutJump(composerHeading.current);
+    if (composer !== undefined) focusWithoutJump(composerHeading.current, "center");
   }, [composer]);
 
   useEffect(() => {
     if (editAssignment !== undefined && focusInvoice.current) {
-      focusWithoutJump(invoiceInput.current);
+      focusWithoutJump(invoiceInput.current, "center");
       focusInvoice.current = false;
     }
   }, [editAssignment]);
@@ -174,14 +174,14 @@ export function OrderWorkspace({ lead, onUpdate, onLogout, onReload, ref, onDesk
     prepareEstimate() {
       if (busy) return;
       if (composer === undefined) startEstimate();
-      else focusWithoutJump(composerHeading.current);
+      else focusWithoutJump(composerHeading.current, "center");
     },
     editInvoice() {
       if (busy) return;
       if (editAssignment === undefined) {
         focusInvoice.current = true;
         startAssignment();
-      } else focusWithoutJump(invoiceInput.current);
+      } else focusWithoutJump(invoiceInput.current, "center");
     },
     syncAssignment: () => change("sync_assignment", {}, lead.version, true),
   }));

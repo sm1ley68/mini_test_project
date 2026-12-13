@@ -51,15 +51,15 @@
 }
 .journal-audit .update-indicator { inset-block-start: -4px; }
 
-:is(.journal, .automation-examples, .manual-stage) details > summary {
+:is(.journal, .automation-examples, .manual-stage, .agent-history) details > summary {
   display: flex;
   align-items: baseline;
   gap: 9px;
   list-style: none;
   cursor: pointer;
 }
-:is(.journal, .automation-examples, .manual-stage) details > summary::-webkit-details-marker { display: none; }
-:is(.journal, .automation-examples, .manual-stage) details > summary::before {
+:is(.journal, .automation-examples, .manual-stage, .agent-history) details > summary::-webkit-details-marker { display: none; }
+:is(.journal, .automation-examples, .manual-stage, .agent-history) details > summary::before {
   align-self: center;
   flex: 0 0 6px;
   height: 6px;
@@ -72,7 +72,7 @@
   align-self: flex-start;
   margin-block-start: calc((1lh - 6px) / 2);
 }
-:is(.journal, .automation-examples, .manual-stage) details[open] > summary::before { rotate: 135deg; }
+:is(.journal, .automation-examples, .manual-stage, .agent-history) details[open] > summary::before { rotate: 135deg; }
 
 .motion-pending { display: flex; align-items: center; gap: 9px; }
 .motion-pending::before {
@@ -142,24 +142,24 @@
     animation: motion-reveal 190ms var(--motion-settle) backwards;
   }
   .desk-tabs::after { transition: inset-inline-start 215ms var(--motion-settle); }
-  :is(.journal, .automation-examples, .manual-stage) details > summary::before { transition: rotate 190ms var(--motion-settle); }
+  :is(.journal, .automation-examples, .manual-stage, .agent-history) details > summary::before { transition: rotate 190ms var(--motion-settle); }
   .readiness-meter i { transition: width 350ms var(--motion-settle); }
   .visit-success-mark { animation: motion-confirm 235ms var(--motion-settle) 20ms backwards; }
   .motion-pending::before { animation: motion-spin 780ms linear infinite; }
 
-  :is(.journal, .automation-examples, .manual-stage) details[open] > :not(summary) {
+  :is(.journal, .automation-examples, .manual-stage, .agent-history) details[open] > :not(summary) {
     animation: motion-reveal 170ms var(--motion-settle) backwards;
   }
   @supports selector(details::details-content) and (interpolate-size: allow-keywords) {
-    :is(.journal, .automation-examples, .manual-stage) details { interpolate-size: allow-keywords; }
-    :is(.journal, .automation-examples, .manual-stage) details::details-content {
+    :is(.journal, .automation-examples, .manual-stage, .agent-history) details { interpolate-size: allow-keywords; }
+    :is(.journal, .automation-examples, .manual-stage, .agent-history) details::details-content {
       block-size: 0;
       opacity: 0;
       overflow: clip;
       transition: block-size 240ms var(--motion-settle), opacity 175ms, content-visibility 240ms allow-discrete;
     }
-    :is(.journal, .automation-examples, .manual-stage) details[open]::details-content { block-size: auto; opacity: 1; }
-    :is(.journal, .automation-examples, .manual-stage) details[open] > :not(summary) { animation: none; }
+    :is(.journal, .automation-examples, .manual-stage, .agent-history) details[open]::details-content { block-size: auto; opacity: 1; }
+    :is(.journal, .automation-examples, .manual-stage, .agent-history) details[open] > :not(summary) { animation: none; }
   }
   .button, .tab, .choice, .visit-slot, .queue-row, .automation-group, .desk-tabs button {
     transition: background-color 155ms, border-color 155ms, color 155ms, opacity 140ms, box-shadow 155ms, scale 135ms var(--motion-press), translate 150ms var(--motion-press);

@@ -4,12 +4,12 @@ const motionPreference = "(prefers-reduced-motion: no-preference)";
 export const settle = "cubic-bezier(.16, 1, .3, 1)";
 export const motionAllowed = () => window.matchMedia(motionPreference).matches;
 
-export function focusWithoutJump(element: HTMLElement | null) {
+export function focusWithoutJump(element: HTMLElement | null, block: ScrollLogicalPosition = "nearest") {
   if (!element) return;
   element.focus({ preventScroll: true });
   const { top, bottom } = element.getBoundingClientRect();
   if (top < 24 || bottom > window.innerHeight - 24) {
-    element.scrollIntoView({ block: "nearest", behavior: motionAllowed() ? "smooth" : "instant" });
+    element.scrollIntoView({ block, behavior: motionAllowed() ? "smooth" : "instant" });
   }
 }
 

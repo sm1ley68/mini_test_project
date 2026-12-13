@@ -56,11 +56,13 @@ with sync_playwright() as driver:
     answer(page, "Адрес уборки", "Лесная, 19")
     identify(page, ready_name)
     expect(page.get_by_text("Вариант в бюджете", exact=False)).to_contain_text("14 300")
+    expect(page.get_by_role("button", name="Подтвердить смету")).to_be_in_viewport(ratio=1)
     page.get_by_label("Напомнить про оставшиеся окна").check()
     page.get_by_label("Дата напоминания").fill(today.isoformat())
     page.get_by_role("button", name="Подтвердить смету").click()
     expect(page.get_by_role("heading", name="Смета согласована.", exact=True)).to_be_visible()
     expect(page.get_by_text("14 300 ₽", exact=True)).to_be_visible()
+    expect(page.get_by_role("link", name="Открыть смету", exact=True)).to_be_in_viewport(ratio=1)
     page.reload()
     expect(page.get_by_text("14 300 ₽", exact=True)).to_be_visible()
     page.get_by_role("link", name="Открыть смету", exact=True).click()
@@ -105,4 +107,28 @@ with sync_playwright() as driver:
     assert "16 000 ₽, бюджет — 15 000 ₽" in review["managerReason"]
     assert "offer" not in review["order"]
     assert "после диагностики" in leads[repair_name]["managerReason"]
+
+    budget_label = "Нужно согласовать бюджет"
+    budget_row = clerk.get_by_role("button", name=review_name, exact=False)
+    expect(budget_row).to_contain_text(budget_label)
+    budget_row.click()
+    desk = clerk.get_by_role("complementary", name="Панель заказа")
+    expect(desk.get_by_text(budget_label, exact=True)).to_be_visible()
+    expect(desk.get_by_role("button", name="Скопировать вопросы")).to_have_count(0)
+    desk.get_by_role("button", name="Открыть расчёт").click()
+    expect(clerk.get_by_role("heading", name="Состав предложения")).to_be_focused()
+
+    mobile_staff = browser.new_context(base_url=BASE, viewport={"width": 375, "height": 812}, storage_state=staff.storage_state())
+    mobile_desk = mobile_staff.new_page()
+    mobile_desk.goto(f"/manager?lead={review['id']}")
+    expect(mobile_desk.get_by_role("heading", name=review_name)).to_be_visible()
+    expect(mobile_desk.get_by_role("button", name="Открыть расчёт")).to_be_in_viewport(ratio=1)
+    expect(mobile_desk.get_by_role("region", name="Список заявок")).to_be_hidden()
+    mobile_desk.get_by_role("button", name="К очереди", exact=False).click()
+    mobile_row = mobile_desk.get_by_role("button", name=review_name, exact=False)
+    expect(mobile_row).to_be_visible()
+    mobile_row.click()
+    expect(mobile_desk.get_by_role("button", name="Открыть расчёт")).to_be_in_viewport(ratio=1)
+    mobile_desk.go_back()
+    expect(mobile_row).to_be_visible()
     print("Agent dialog, mobile layout, resume, quote, deferred work, handoff and manager queue: OK")

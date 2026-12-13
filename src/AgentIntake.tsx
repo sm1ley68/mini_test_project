@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, leadNumber, message, money, type Estimate, type ExtraLine, type Service } from "./api";
 import { EstimateLines } from "./Budget";
-import { Alert, Button } from "./components";
+import { Alert, Button, CustomerAction } from "./components";
 import { focusWithoutJump, SmoothRegion, UpdateIndicator } from "./motion";
 import { VisitPicker } from "./VisitBooking";
 
@@ -145,7 +145,7 @@ export function AgentIntake({ service }: { service: Service }) {
   const quantityStep = prompt && (prompt.step === "extra_count" || prompt.step === "oven_count");
 
   return <>
-    <header className="page-head agent-page-head">
+    <header className={`page-head agent-page-head${chat ? " is-active" : ""}`}>
       <div><p className="context">Оформление заявки</p><h1>{service.name}</h1>
         <p>{cleaning ? "Опишите задачу в диалоге. Помощник уточнит детали и рассчитает смету." : "Помощник уточнит, какое устройство сломалось, и передаст данные мастеру."}</p></div>
       <nav className="service-switch" aria-label="Услуги">
@@ -175,23 +175,21 @@ export function AgentIntake({ service }: { service: Service }) {
             </div>
           </form>}
           {chat && prompt && <>
-            <div className="agent-thread" aria-label="Переписка">
-              {chat.messages.map((entry, index) => <div key={index} className={`agent-message ${entry.role === "agent" ? "agent-message-bot" : "agent-message-client"}`}>
-                <span>{entry.role === "agent" ? "Помощник" : "Вы"}</span><p>{entry.text}</p>
-              </div>)}
-              <div className="agent-message agent-message-bot agent-current" key={`prompt-${chat.version}`}>
-                <span>Помощник</span><h2 tabIndex={-1} ref={promptHeading}>{prompt.text}</h2>
-                {prompt.estimate && <div className="agent-estimate">
+            <div className="agent-message agent-message-bot agent-current agent-stage" key={`prompt-${chat.version}`}>
+              <span>{chat.number ? `Заявка ${leadNumber(chat.number)}` : "Помощник"}</span>
+              <h2 tabIndex={-1} ref={promptHeading}>{prompt.text}</h2>
+              {prompt.estimate && <div className="agent-estimate">
+                {prompt.step === "done" ? <strong className="agent-total">{money(prompt.estimate.total)}</strong> : <>
                   {prompt.fullTotal && prompt.fullTotal > prompt.estimate.total
-                    ? <p>Полный заказ · {money(prompt.fullTotal)}. Вариант в бюджете · {money(prompt.estimate.total)}.</p> : null}
+                    ? <p className="agent-budget-comparison">Полный заказ · {money(prompt.fullTotal)}. Вариант в бюджете · {money(prompt.estimate.total)}.</p> : null}
                   <EstimateLines estimate={prompt.estimate} />
-                  {!!prompt.remaining && <p>{prompt.step === "done" ? "Отложенные окна" : "Отложим окна"} · {prompt.remaining} шт.</p>}
-                  {!!prompt.deferredOvens && <p>Отложим мытьё духовки · {prompt.deferredOvens} шт.</p>}
-                  {prompt.deferredExtras?.filter((extra) => extra.code !== "oven_inside").map((extra) =>
-                    <p key={extra.code}>Отложим · {extra.label} · {extra.count} {extra.unit}</p>)}
-                </div>}
-                {chat.number && <p>Заявка {leadNumber(chat.number)}</p>}
-              </div>
+                </>}
+                {!!prompt.remaining && <p>{prompt.step === "done" ? "Отложенные окна" : "Отложим окна"} · {prompt.remaining} шт.</p>}
+                {!!prompt.deferredOvens && <p>Отложим мытьё духовки · {prompt.deferredOvens} шт.</p>}
+                {prompt.deferredExtras?.filter((extra) => extra.code !== "oven_inside").map((extra) =>
+                  <p key={extra.code}>Отложим · {extra.label} · {extra.count} {extra.unit}</p>)}
+              </div>}
+              {chat.estimateToken && <a className="button secondary estimate-shortcut" href={`/estimate/${chat.estimateToken}`}>Открыть смету</a>}
             </div>
 
             {chat.estimateToken && <VisitPicker key={chat.estimateToken} token={chat.estimateToken} />}
@@ -229,7 +227,7 @@ export function AgentIntake({ service }: { service: Service }) {
               <div className="controls"><Button type="submit" kind="primary" disabled={busy}>Продолжить</Button></div>
             </form>}
 
-            {!revising && prompt.step === "confirm" && <form onSubmit={(event) => {
+            {!revising && prompt.step === "confirm" && prompt.estimate && <form onSubmit={(event) => {
               event.preventDefault();
               void turn({ action: "confirm", reminder: consent ? reminder : "" });
             }}>
@@ -240,7 +238,7 @@ export function AgentIntake({ service }: { service: Service }) {
                   <input type="date" min={chat.today} required value={reminder} disabled={busy}
                     onChange={(event) => setReminder(event.target.value)} /></label>}
               </>}
-              <div className="controls"><Button type="submit" kind="primary" disabled={busy}>Подтвердить смету</Button></div>
+              <CustomerAction label="Подтвердить смету" caption="Сумма сметы" detail={money(prompt.estimate.total)} disabled={busy} />
             </form>}
             {!revising && prompt.step === "handoff" && <div className="controls">
               <Button kind="primary" disabled={busy} onClick={() => void turn({ action: "handoff" })}>Передать менеджеру</Button>
@@ -250,7 +248,6 @@ export function AgentIntake({ service }: { service: Service }) {
             </div>}
             {prompt.step === "done"
               ? <div className="controls">
-                {chat.estimateToken && <a className="button primary" href={`/estimate/${chat.estimateToken}`}>Открыть смету</a>}
                 <Button onClick={reset}>Новая заявка</Button>
               </div>
               : revising ? <form className="agent-revise" onSubmit={(event) => {
@@ -267,6 +264,14 @@ export function AgentIntake({ service }: { service: Service }) {
               </form> : <div className="controls">
                 <Button kind="text" disabled={busy} onClick={() => { setRevisionText(chat.request); setRevising(true); }}>Изменить запрос</Button>
               </div>}
+            {chat.messages.length > 0 && <details className="agent-history source">
+              <summary>Переписка</summary>
+              <div className="agent-thread" aria-label="Переписка">
+                {chat.messages.map((entry, index) => <div key={index} className={`agent-message ${entry.role === "agent" ? "agent-message-bot" : "agent-message-client"}`}>
+                  <span>{entry.role === "agent" ? "Помощник" : "Вы"}</span><p>{entry.text}</p>
+                </div>)}
+              </div>
+            </details>}
           </>}
         </SmoothRegion>
       </section>
