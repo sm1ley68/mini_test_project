@@ -43,7 +43,11 @@ func canSchedule(lead Lead) bool {
 }
 
 func workFor(estimate Estimate) visitWork {
-	return visitWork{Kind: estimate.Kind, Area: estimate.Area, Windows: estimate.Windows}
+	work := visitWork{Kind: estimate.Kind, Area: estimate.Area, Windows: estimate.Windows}
+	if estimate.Oven != nil {
+		work.OvenMinutes = estimate.Oven.Count * estimate.Oven.Minutes
+	}
+	return work
 }
 
 func validVisitSlot(slot visitSlot) bool {

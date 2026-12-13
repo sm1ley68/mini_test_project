@@ -29,6 +29,8 @@ type agentPrompt struct {
 	FullTotal       int64         `json:"fullTotal,omitempty"`
 	ReviewReason    string        `json:"reviewReason,omitempty"`
 	SuggestedWindow int           `json:"suggestedWindow,omitempty"`
+	DeferredOvens   int           `json:"deferredOvens,omitempty"`
+	Cause           *handoffCause `json:"-"`
 }
 
 type agentChat struct {
@@ -41,6 +43,7 @@ type agentChat struct {
 	Contact        string         `json:"contact"`
 	Finished       string         `json:"finished"`
 	Number         int64          `json:"number"`
+	Manual         *handoffCause  `json:"manual,omitempty"`
 }
 
 type agentTurn struct {
@@ -74,6 +77,9 @@ func (chat agentChat) view(today string, order *Order) agentView {
 			if order.Deferred != nil && order.Deferred.Booked == "" {
 				view.Prompt.Remaining = order.Deferred.Windows
 			}
+			if order.Deferred != nil {
+				view.Prompt.DeferredOvens = order.Deferred.Oven.count()
+			}
 			if order.Offer != nil && order.Offer.Revision == confirmed.Revision {
 				view.EstimateToken = order.Offer.Token
 			}
@@ -89,11 +95,11 @@ func (chat agentChat) intent() OrderIntent {
 	return *chat.Draft.Intent
 }
 
-func (chat agentChat) forManager(reason string) agentPrompt {
+func (chat agentChat) forManager(cause *handoffCause) agentPrompt {
 	if chat.Contact == "" {
-		return agentPrompt{Step: "contact", Text: reason + " Оставьте контакт, чтобы менеджер мог вам ответить.", ReviewReason: reason}
+		return agentPrompt{Step: "contact", Text: cause.Reason + " Оставьте контакт, чтобы менеджер мог вам ответить.", ReviewReason: cause.Reason, Cause: cause}
 	}
-	return agentPrompt{Step: "handoff", Text: reason + " Передать заявку менеджеру?", ReviewReason: reason}
+	return agentPrompt{Step: "handoff", Text: cause.Reason + " Передать заявку менеджеру?", ReviewReason: cause.Reason, Cause: cause}
 }
 
 func (chat agentChat) prompt() agentPrompt {
@@ -102,6 +108,9 @@ func (chat agentChat) prompt() agentPrompt {
 		return agentPrompt{Step: "done", Text: "Смета согласована."}
 	case "handoff":
 		return agentPrompt{Step: "done", Text: "Заявка передана менеджеру. Он свяжется с вами по указанному контакту."}
+	}
+	if chat.Manual != nil {
+		return chat.forManager(chat.Manual)
 	}
 	draft, intent := chat.Draft, chat.intent()
 	if draft.Service.ID == "repair" {
@@ -115,42 +124,30 @@ func (chat agentChat) prompt() agentPrompt {
 			}[field.Key]
 			return fieldPrompt(field, question)
 		}
-		return chat.forManager("Стоимость ремонта мастер определит после диагностики.")
+		return chat.forManager(&handoffCause{Category: "manager_decision", Code: "diagnosis", Reason: "Стоимость ремонта мастер определит после диагностики."})
 	}
-	if draft.Unpriced != "" {
-		return chat.forManager(fmt.Sprintf("Менеджеру нужно оценить работу вне прайса «%s».", draft.Unpriced))
-	}
-	if draft.Fields["kind"].Value == "" {
+	decision := evaluateCleaning(draft, chat.WindowResolved)
+	switch decision.Step {
+	case "handoff":
+		return chat.forManager(decision.Cause)
+	case "kind":
 		for _, field := range draft.Service.Fields {
 			if field.Key == "kind" {
-				return fieldPrompt(field, "Какая уборка нужна?")
+				return fieldPrompt(field, decision.Text)
 			}
 		}
+	case "window_choice":
+		return agentPrompt{Step: decision.Step, Text: decision.Text, SuggestedWindow: decision.Suggest,
+			Options: []agentOption{{Value: "all", Label: "Все окна обязательны"}, {Value: "defer", Label: "Часть можно отложить"}}}
+	case "oven_type":
+		return agentPrompt{Step: decision.Step, Text: decision.Text,
+			Options: []agentOption{{Value: "household", Label: "Бытовая"}, {Value: "industrial", Label: "Промышленная"}}}
+	case "oven_choice":
+		return agentPrompt{Step: decision.Step, Text: decision.Text,
+			Options: []agentOption{{Value: "no", Label: "Духовка нужна сейчас"}, {Value: "yes", Label: "Духовку можно отложить"}}}
 	}
-	if draft.Fields["area"].Value == "" {
-		return agentPrompt{Step: "area", Text: "Какая площадь уборки в квадратных метрах?"}
-	}
-	if draft.WindowCountNeeded && intent.Windows == 0 && !chat.WindowResolved {
-		return agentPrompt{Step: "window_count", Text: "Сколько окон нужно помыть?"}
-	}
-	plan := planBudget(draft.Service, draft.Fields, intent)
-	if plan.Full == nil {
-		return chat.forManager("Менеджеру нужно уточнить стоимость этого вида уборки.")
-	}
-	estimate := plan.Full
-	if plan.OverBy > 0 {
-		estimate = plan.Fit
-	}
-	if estimate == nil {
-		possible := intent
-		possible.RequiredWindows = 0
-		fit := planBudget(draft.Service, draft.Fields, possible).Fit
-		if draft.WindowChoiceNeeded && !chat.WindowResolved && fit != nil {
-			return agentPrompt{Step: "window_choice", SuggestedWindow: fit.Windows,
-				Text:    fmt.Sprintf("При вашем бюджете можем включить мойку %d шт. из %d. Все окна обязательны сейчас или часть можно отложить?", fit.Windows, intent.Windows),
-				Options: []agentOption{{Value: "all", Label: "Все окна обязательны"}, {Value: "defer", Label: "Часть можно отложить"}}}
-		}
-		return chat.forManager(fmt.Sprintf("Обязательный состав стоит %s, бюджет — %s. Менеджеру нужно согласовать цену или объём.", rublesText(plan.Full.Total), rublesText(intent.Budget)))
+	if decision.Estimate == nil {
+		return agentPrompt{Step: decision.Step, Text: decision.Text}
 	}
 	for _, field := range draft.Service.Fields {
 		if !field.Required || draft.Fields[field.Key].Value != "" {
@@ -167,7 +164,8 @@ func (chat agentChat) prompt() agentPrompt {
 		return agentPrompt{Step: "contact", Text: "Как к вам обращаться? Оставьте телефон или почту для связи по заказу."}
 	}
 	return agentPrompt{Step: "confirm", Text: "Смета готова. Подтвердите состав работ и стоимость.",
-		Estimate: estimate, Remaining: intent.Windows - estimate.Windows, FullTotal: plan.Full.Total}
+		Estimate: decision.Estimate, Remaining: intent.Windows - decision.Estimate.Windows, FullTotal: decision.Plan.Full.Total,
+		DeferredOvens: decision.Oven.count() - decision.Estimate.Oven.count()}
 }
 
 func fieldPrompt(field Field, question string) agentPrompt {
@@ -227,6 +225,33 @@ func (chat *agentChat) answer(prompt agentPrompt, input agentTurn, today string)
 		chat.Draft.WindowCountNeeded = false
 		chat.Draft.WindowChoiceNeeded = n > 0
 		return fmt.Sprintf("Окон нужно помыть: %d.", n), nil
+	case "oven_type":
+		switch value {
+		case "household":
+			chat.Draft.Oven.Kind = value
+			return "Бытовая духовка.", nil
+		case "industrial":
+			chat.Draft.Oven.Kind = value
+			return "Промышленная духовка.", nil
+		}
+		return "", errors.New("Выберите тип духовки.")
+	case "oven_count":
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 1 || n > 30 {
+			return "", errors.New("Укажите количество духовок от 1 до 30.")
+		}
+		chat.Draft.Oven.Count = n
+		return fmt.Sprintf("Духовок: %d.", n), nil
+	case "oven_choice":
+		switch value {
+		case "yes":
+			chat.Draft.Oven.Deferral = value
+			return "Духовку можно отложить.", nil
+		case "no":
+			chat.Draft.Oven.Deferral = value
+			return "Духовка нужна сейчас.", nil
+		}
+		return "", errors.New("Уточните, можно ли отложить эту работу.")
 	case "window_choice":
 		intent := chat.intent()
 		switch value {
@@ -266,12 +291,17 @@ func (chat *agentChat) finalize(prompt agentPrompt, input agentTurn, today strin
 	draft := chat.Draft
 	lead := &Lead{ID: chat.ID, Service: draft.Service, Text: draft.Text, Fields: draft.Fields,
 		Customer: chat.Name, Contact: chat.Contact, Status: "new", Date: draft.Date, Mode: draft.Mode,
+		Oven:          draft.Oven,
 		ReadyAtIntake: summarize(draft.Service, draft.Fields).Ready, Events: []Event{{At: now, Action: "submitted"}},
 	}
 	if input.Action == "handoff" && prompt.Step == "handoff" {
 		lead.ManagerReason = prompt.ReviewReason
-		if draft.Intent != nil {
-			lead.Order = &Order{Intent: chat.intent(), Confirmations: []Confirmation{}}
+		var oven *OvenLine
+		if draft.Oven != nil {
+			oven = evaluateCleaning(draft, chat.WindowResolved).Oven
+		}
+		if draft.Intent != nil || oven != nil {
+			lead.Order = &Order{Intent: chat.intent(), Confirmations: []Confirmation{}, Oven: oven}
 		}
 		chat.Finished = "handoff"
 		chat.addTurn(prompt.Text, "Передать менеджеру.")
@@ -282,7 +312,7 @@ func (chat *agentChat) finalize(prompt agentPrompt, input agentTurn, today strin
 	}
 	intent := chat.intent()
 	choice := "full"
-	if prompt.Estimate.Windows < intent.Windows {
+	if prompt.Estimate.Windows < intent.Windows || prompt.DeferredOvens > 0 {
 		choice = "fit"
 	}
 	if err := makeAutomaticOffer(lead, draft, &intent, choice, now); err != nil {
@@ -302,6 +332,7 @@ func (a *App) agentDraft(r *http.Request, service Service, text string) Analysis
 	draft := Analysis{Service: service, Text: text, Date: a.today()}
 	draft.Mode, draft.Fields = a.extractFields(r.Context(), service, text, draft.Date)
 	if service.ID == "cleaning" {
+		draft.Oven = requestedOven(text)
 		describeOrderRequest(&draft)
 	}
 	return draft
@@ -328,12 +359,14 @@ func (a *App) startAgentChat(w http.ResponseWriter, r *http.Request) {
 	if serviceID == "" {
 		serviceID = "cleaning"
 	}
-	service, err := a.store.service(r.Context(), serviceID)
+	catalog, err := a.store.intakeCatalog(r.Context(), serviceID)
 	if err != nil {
 		a.storeError(w, err)
 		return
 	}
-	chat := agentChat{ID: newUUID(), Version: 1, Draft: a.agentDraft(r, service, text),
+	draft := a.agentDraft(r, catalog.Service, text)
+	draft.OvenRule = catalog.Rule
+	chat := agentChat{ID: newUUID(), Version: 1, Draft: draft,
 		Messages: []agentMessage{{Role: "client", Text: text}}}
 	if err := a.store.createAgentChat(r.Context(), chat); err != nil {
 		a.storeError(w, err)
@@ -406,6 +439,7 @@ func (a *App) advanceAgentChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		revised := a.agentDraft(r, chat.Draft.Service, text)
+		revised.OvenRule = chat.Draft.OvenRule
 		for key, previous := range chat.Draft.Fields {
 			if previous.Source == "customer" && revised.Fields[key].Value == "" {
 				revised.Fields[key] = previous
@@ -413,6 +447,7 @@ func (a *App) advanceAgentChat(w http.ResponseWriter, r *http.Request) {
 		}
 		chat.Draft = revised
 		chat.WindowResolved = false
+		chat.Manual = nil
 		chat.addTurn("Изменение запроса.", text)
 	case "answer":
 		var answer string
@@ -422,6 +457,14 @@ func (a *App) advanceAgentChat(w http.ResponseWriter, r *http.Request) {
 		}
 	case "confirm", "handoff":
 		lead, err = chat.finalize(prompt, input, today, time.Now())
+	case "manual_help":
+		field := manualDataField[prompt.Step]
+		if field == "" {
+			err = errors.New("На этом шаге заявка уже готова к расчёту или передаче.")
+			break
+		}
+		chat.Manual = &handoffCause{Category: "missing_data", Code: prompt.Step, Reason: "Нужно уточнить " + field + "."}
+		chat.addTurn(prompt.Text, "Нужна помощь менеджера.")
 	default:
 		err = errors.New("Выберите действие в диалоге.")
 	}
@@ -429,7 +472,7 @@ func (a *App) advanceAgentChat(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	if err = a.store.updateAgentChat(r.Context(), &chat, lead); err != nil {
+	if err = a.store.updateAgentChat(r.Context(), &chat, lead, prompt.Cause); err != nil {
 		a.storeError(w, err)
 		return
 	}
@@ -438,4 +481,9 @@ func (a *App) advanceAgentChat(w http.ResponseWriter, r *http.Request) {
 		order = lead.Order
 	}
 	respond(w, http.StatusOK, chat.view(today, order))
+}
+
+var manualDataField = map[string]string{
+	"kind": "вид уборки", "area": "площадь уборки", "date": "желаемую дату", "address": "адрес",
+	"window_count": "число окон", "oven_type": "тип духовки", "oven_count": "число духовок",
 }

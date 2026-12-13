@@ -30,6 +30,8 @@ export function EstimateLines({ estimate }: { estimate: Estimate }) {
   return <dl className="order-lines">
     <div><dt>Уборка · {estimate.service}, {estimate.area} м²</dt><dd>{money(estimate.base)}</dd></div>
     {estimate.windows > 0 && <div><dt>Мойка окон · {estimate.windows} шт. × {money(estimate.rate)}</dt><dd>{money(estimate.windows * estimate.rate)}</dd></div>}
+    {estimate.oven && <div><dt>Мытьё духовки изнутри · {estimate.oven.count} шт. × {money(estimate.oven.rate)}</dt>
+      <dd>{money(estimate.oven.count * estimate.oven.rate)}</dd></div>}
     <div className="order-total"><dt>Итого</dt><dd>{money(estimate.total)}</dd></div>
   </dl>;
 }

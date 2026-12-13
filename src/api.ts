@@ -57,6 +57,7 @@ export type Lead = Analysis & {
   orderCheck?: Audit;
   orderPlan?: BudgetPlan;
   managerReason?: string;
+  oven?: { kind?: string; count?: number; evidence: string };
   autoConfirmed?: boolean;
 };
 
@@ -108,8 +109,10 @@ export const leadNumber = (value: number) => "№ " + String(value).padStart(3, 
 export type OrderIntent = { budget: number; windows: number; requiredWindows: number };
 export type Option = "full" | "fit";
 
+export type OvenLine = { count: number; rate: number; minutes: number; version: number };
 export type Estimate = {
   kind: string; service: string; area: string; base: number; windows: number; rate: number; total: number;
+  oven?: OvenLine; tariffVersion?: number;
 };
 
 export type BudgetPlan = { full: Estimate | null; fit: Estimate | null; overBy: number };
@@ -117,26 +120,26 @@ export type Offer = { token: string; revision: number; estimate: Estimate; reque
 export type Confirmation = { revision: number; estimate: Estimate; at: string };
 export type Assignment = {
   kind: string; area: string; windows: number; total: number; invoice: number | null;
-  revision?: number; at?: string;
+  ovens?: number; revision?: number; at?: string;
 };
-export type DeferredWork = { windows: number; reminder?: string; booked?: string };
+export type DeferredWork = { windows: number; reminder?: string; booked?: string; oven?: OvenLine };
 export type RepeatBooking = { windows: number; rate: number; day: string; at: string };
 
 export type Order = {
   intent: OrderIntent; selection?: Option; offer?: Offer; confirmations: Confirmation[];
-  assignment?: Assignment; deferred?: DeferredWork; bookings?: RepeatBooking[];
+  assignment?: Assignment; deferred?: DeferredWork; bookings?: RepeatBooking[]; oven?: OvenLine;
 };
 
 export type Audit = {
   status: "match" | "mismatch" | "review"; revision?: number; notes: string[];
-  assignmentMismatch: boolean; windowDelta: number; totalDelta: number; invoiceDelta: number | null;
+  assignmentMismatch: boolean; windowDelta: number; ovenDelta?: number; totalDelta: number; invoiceDelta: number | null;
 };
 
 export type AuditRow = { id: string; number: number; customer: string; audit: Audit };
 
 export type EstimateView = {
   number: number; revision: number; estimate: Estimate; remaining: number; budget: number;
-  today: string; expires: string; state: "pending" | "confirmed" | "expired"; reminder?: string;
+  today: string; expires: string; state: "pending" | "confirmed" | "expired"; reminder?: string; deferredOvens?: number;
 };
 
 export type RepeatPreview = { windows: number; rate: number; total: number; today: string };

@@ -26,6 +26,7 @@ type App struct {
 	store         *Store
 	ai            Extractor
 	crm           *crmClient
+	demo          bool
 	location      *time.Location
 	password      [32]byte
 	sessionKey    []byte
@@ -104,6 +105,12 @@ func (a *App) routes(frontend http.Handler) http.Handler {
 	mux.HandleFunc("GET /api/manager/leads/{id}/repeat", a.manager(a.repeatPreview))
 	mux.HandleFunc("GET /api/manager/order-audit", a.manager(a.auditOrders))
 	mux.HandleFunc("GET /api/manager/schedule", a.manager(a.managerSchedule))
+	mux.HandleFunc("GET /api/manager/automation", a.manager(a.automationState))
+	mux.HandleFunc("GET /api/manager/automation/examples", a.manager(a.automationExamples))
+	mux.HandleFunc("POST /api/manager/automation/draft", a.manager(a.saveAutomation))
+	mux.HandleFunc("POST /api/manager/automation/check", a.manager(a.checkAutomation))
+	mux.HandleFunc("POST /api/manager/automation/publish", a.manager(a.publishAutomation))
+	mux.HandleFunc("POST /api/manager/automation/demo", a.manager(a.automationDemo))
 	mux.HandleFunc("PATCH /api/manager/leads/{id}", a.manager(a.patchLead))
 	mux.HandleFunc("PUT /api/manager/services/{id}", a.manager(a.putService))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {

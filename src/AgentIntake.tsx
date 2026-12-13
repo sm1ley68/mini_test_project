@@ -4,7 +4,8 @@ import { EstimateLines } from "./Budget";
 import { Alert, Button } from "./components";
 import { VisitPicker } from "./VisitBooking";
 
-type Step = "kind" | "area" | "window_count" | "window_choice" | "date" | "address" | "device" | "model" | "symptom" | "contact" | "confirm" | "handoff" | "done";
+type Step = "kind" | "area" | "window_count" | "window_choice" | "oven_type" | "oven_count" | "oven_choice"
+  | "date" | "address" | "device" | "model" | "symptom" | "contact" | "confirm" | "handoff" | "done";
 
 type Chat = {
   id: string;
@@ -17,6 +18,7 @@ type Chat = {
     options?: { label: string; value: string }[];
     estimate?: Estimate;
     remaining?: number;
+    deferredOvens?: number;
     fullTotal?: number;
     reviewReason?: string;
   };
@@ -27,7 +29,7 @@ type Chat = {
 };
 
 type Turn = {
-  action: "answer" | "revise" | "confirm" | "handoff";
+  action: "answer" | "revise" | "confirm" | "handoff" | "manual_help";
   value?: string;
   name?: string;
   contact?: string;
@@ -38,8 +40,9 @@ const storageKey = "vhodjashie:active-chat";
 const cleaningExample = "Здравствуйте! Ремонт на днях закончили, в квартире везде строительная пыль. Нужно убрать 70 квадратов и помыть окна. Можно уложиться в 15 тысяч?";
 const inputLabels: Partial<Record<Step, string>> = {
   area: "Площадь, м²", window_count: "Количество окон", date: "Желаемая дата визита", address: "Адрес уборки",
-  model: "Марка и модель", symptom: "Что случилось с устройством",
+  model: "Марка и модель", symptom: "Что случилось с устройством", oven_count: "Количество духовок",
 };
+const manualHelpSteps: Step[] = ["kind", "area", "date", "address", "window_count", "oven_type", "oven_count"];
 
 function savedChat(service: string, id?: string) {
   const key = `${storageKey}:${service}`;
@@ -177,6 +180,7 @@ export function AgentIntake({ service }: { service: Service }) {
                   ? <p>Полный заказ · {money(prompt.fullTotal)}. Вариант в бюджете · {money(prompt.estimate.total)}.</p> : null}
                 <EstimateLines estimate={prompt.estimate} />
                 {!!prompt.remaining && <p>{prompt.step === "done" ? "Отложенные окна" : "Отложим окна"} · {prompt.remaining} шт.</p>}
+                {!!prompt.deferredOvens && <p>Отложим мытьё духовки · {prompt.deferredOvens} шт.</p>}
               </div>}
               {chat.number && <p>Заявка {leadNumber(chat.number)}</p>}
             </div>
@@ -194,10 +198,10 @@ export function AgentIntake({ service }: { service: Service }) {
               <span>{inputLabel}</span>
               <input
                 required value={value} onChange={(event) => setValue(event.target.value)}
-                type={prompt.step === "date" ? "date" : prompt.step === "area" || prompt.step === "window_count" ? "number" : "text"}
+                type={prompt.step === "date" ? "date" : ["area", "window_count", "oven_count"].includes(prompt.step) ? "number" : "text"}
                 step={prompt.step === "area" ? "0.01" : "1"}
-                min={prompt.step === "date" ? chat.today : prompt.step === "area" ? "1" : "0"}
-                max={prompt.step === "area" ? "1000" : prompt.step === "window_count" ? "30" : undefined}
+                min={prompt.step === "date" ? chat.today : prompt.step === "area" || prompt.step === "oven_count" ? "1" : "0"}
+                max={prompt.step === "area" ? "1000" : ["window_count", "oven_count"].includes(prompt.step) ? "30" : undefined}
                 maxLength={200} disabled={busy}
               />
             </label>
@@ -232,6 +236,9 @@ export function AgentIntake({ service }: { service: Service }) {
           </form>}
           {!revising && prompt.step === "handoff" && <div className="controls">
             <Button kind="primary" disabled={busy} onClick={() => void turn({ action: "handoff" })}>Передать менеджеру</Button>
+          </div>}
+          {!revising && manualHelpSteps.includes(prompt.step) && <div className="controls">
+            <Button kind="text" disabled={busy} onClick={() => void turn({ action: "manual_help" })}>Нужна помощь менеджера</Button>
           </div>}
           {prompt.step === "done"
             ? <div className="controls">

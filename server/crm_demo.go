@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -62,14 +61,9 @@ func (d demoCRM) dates(span visitRange) (time.Time, time.Time, error) {
 	return from, to, nil
 }
 
-type demoVisitDB interface {
-	Query(context.Context, string, ...any) (pgx.Rows, error)
-	QueryRow(context.Context, string, ...any) pgx.Row
-}
-
 type demoDays map[string]map[string][]demoStop
 
-func demoVisits(ctx context.Context, db demoVisitDB, from, to time.Time) (demoDays, error) {
+func demoVisits(ctx context.Context, db queryDB, from, to time.Time) (demoDays, error) {
 	rows, err := db.Query(ctx, `SELECT booking, request->>'address', order_number, order_id::text
 		FROM demo_crm_visits WHERE starts_at >= $1 AND starts_at < $2 ORDER BY starts_at`, from, to.AddDate(0, 0, 1))
 	if err != nil {
@@ -154,7 +148,7 @@ func (d demoCRM) options(ctx context.Context, _ *mcp.CallToolRequest, input visi
 	return nil, result, nil
 }
 
-func demoBooking(ctx context.Context, db demoVisitDB, orderID string) (visitResult, error) {
+func demoBooking(ctx context.Context, db queryDB, orderID string) (visitResult, error) {
 	if !uuid.MatchString(orderID) {
 		return visitResult{}, errors.New("invalid order ID")
 	}

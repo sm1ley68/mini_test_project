@@ -159,6 +159,7 @@ export function OrderWorkspace({ lead, onUpdate, onLogout, onReload, ref, onDesk
       kind: approved?.estimate.kind ?? lead.fields.kind?.value ?? "",
       area: approved?.estimate.area ?? lead.fields.area?.value ?? "",
       windows: approved?.estimate.windows ?? offer?.estimate.windows ?? 0,
+      ovens: approved?.estimate.oven?.count ?? offer?.estimate.oven?.count ?? 0,
       total: approved?.estimate.total ?? offer?.estimate.total ?? lead.summary.quote?.total ?? 0,
       invoice: null,
     });
@@ -238,17 +239,27 @@ export function OrderWorkspace({ lead, onUpdate, onLogout, onReload, ref, onDesk
       <h4>Последняя подтверждённая смета · версия {approved.revision}</h4>
       <p className="muted">Подтвердил клиент по ссылке · {timestamp(approved.at)}</p>
       <EstimateLines estimate={approved.estimate} />
+      {approved.estimate.tariffVersion && <p className="muted">Прайс {approved.estimate.tariffVersion}
+        {approved.estimate.oven && ` · Правило духовки ${approved.estimate.oven.version}`}</p>}
     </div>}
+    {order && order.confirmations.length > 1 && <details className="order-sub">
+      <summary>Предыдущие подтверждённые версии</summary>
+      {order.confirmations.slice(0, -1).reverse().map((entry) => <div key={entry.revision}>
+        <h4>Версия {entry.revision} · {timestamp(entry.at)}</h4><EstimateLines estimate={entry.estimate} />
+      </div>)}
+    </details>}
     {order && <div className="order-sub" id="dispatch">
       <h4>Задание бригаде и счёт</h4>
       {assignment ? <p className="muted">
         {kinds[assignment.kind]}, {assignment.area} м² · окон {assignment.windows} · задание {money(assignment.total)}.
+        {!!assignment.ovens && ` Духовок: ${assignment.ovens}.`}
         {assignment.invoice == null ? " Сумма счёта пока не внесена." : ` Счёт ${money(assignment.invoice)}.`}
       </p> : <p className="muted">Задание ещё не передано.</p>}
       {check && <div className="order-check-result">
         <AuditStatus audit={check} />
         {check.notes.length ? <ul>{check.notes.map((note) => <li key={note}>{note}</li>)}</ul> : <p>Задание соответствует подтверждённой смете.</p>}
         {check.windowDelta !== 0 && <p>Разница по окнам · {check.windowDelta > 0 ? "+" : ""}{check.windowDelta} шт.</p>}
+        {!!check.ovenDelta && <p>Разница по духовкам · {check.ovenDelta > 0 ? "+" : ""}{check.ovenDelta} шт.</p>}
         {check.totalDelta !== 0 && <p>Разница по заданию · {signedMoney(check.totalDelta)}</p>}
         {check.invoiceDelta != null && check.invoiceDelta !== 0 && <p>Разница по счёту · {signedMoney(check.invoiceDelta)}</p>}
       </div>}
@@ -268,6 +279,8 @@ export function OrderWorkspace({ lead, onUpdate, onLogout, onReload, ref, onDesk
             value={draftAssignment.area} onChange={(event) => setDraftAssignment({ ...draftAssignment, area: event.target.value })} /></label>
           <label className="label"><span>Окон в задании</span><input type="number" min={0} max={30} required
             value={draftAssignment.windows} onChange={(event) => setDraftAssignment({ ...draftAssignment, windows: Number(event.target.value) })} /></label>
+          {lead.oven && <label className="label"><span>Духовок в задании</span><input type="number" min={0} max={10} required
+            value={draftAssignment.ovens ?? 0} onChange={(event) => setDraftAssignment({ ...draftAssignment, ovens: Number(event.target.value) })} /></label>}
           <label className="label"><span>Сумма в задании, ₽</span><input type="number" min={0} max={maxOrderRubles} step="0.01" required
             value={draftAssignment.total / 100} onChange={(event) => setDraftAssignment({ ...draftAssignment, total: Math.round(Number(event.target.value) * 100) })} /></label>
           <label className="label"><span>Сумма счёта, ₽</span><input ref={invoiceInput} type="number" min={0} max={maxOrderRubles} step="0.01"
@@ -280,9 +293,10 @@ export function OrderWorkspace({ lead, onUpdate, onLogout, onReload, ref, onDesk
     </div>}
     {deferred && <div className="order-sub">
       <h4>Отложенные работы</h4>
-      <p className="muted">Мойка окон · {deferred.windows} шт.
+      {deferred.windows > 0 && <p className="muted">Мойка окон · {deferred.windows} шт.
         {deferred.booked ? ` Повторный визит назначен на ${readableDate(deferred.booked)}.`
-          : deferred.reminder ? ` Клиент согласился на напоминание ${readableDate(deferred.reminder)}.` : " Согласие на напоминание отсутствует."}</p>
+          : deferred.reminder ? ` Клиент согласился на напоминание ${readableDate(deferred.reminder)}.` : " Согласие на напоминание отсутствует."}</p>}
+      {deferred.oven && <p className="muted">Мытьё духовки изнутри · {deferred.oven.count} шт.</p>}
       {canEdit && deferred.reminder && !deferred.booked && !repeat &&
         <Button disabled={busy} onClick={() => void prepareRepeat()}>Подготовить повторное предложение</Button>}
       {repeat && <form onSubmit={(event) => {

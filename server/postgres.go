@@ -77,6 +77,11 @@ func (s *Store) migrate(ctx context.Context) error {
 
 type rowScanner interface{ Scan(...any) error }
 
+type queryDB interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
 func readJSON[T any](row rowScanner) (T, error) {
 	var value T
 	var raw []byte
@@ -150,7 +155,7 @@ func readLead(row rowScanner) (Lead, error) {
 	lead.Summary = summarize(lead.Service, lead.Fields)
 	lead.OrderCheck, lead.OrderPlan = nil, nil
 	if lead.Order != nil {
-		plan := planBudget(lead.Service, lead.Fields, lead.Order.Intent)
+		plan := planBudget(lead.Service, lead.Fields, lead.Order.Intent, lead.Order.Oven)
 		lead.OrderPlan = &plan
 		check := lead.Order.audit()
 		lead.OrderCheck = &check
@@ -243,7 +248,7 @@ func (s *Store) agentChat(ctx context.Context, id string) (agentChat, error) {
 		"SELECT payload FROM agent_chats WHERE id=$1 AND updated_at >= now() - interval '24 hours'", id))
 }
 
-func (s *Store) updateAgentChat(ctx context.Context, chat *agentChat, lead *Lead) error {
+func (s *Store) updateAgentChat(ctx context.Context, chat *agentChat, lead *Lead, cause *handoffCause) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return err
@@ -261,6 +266,12 @@ func (s *Store) updateAgentChat(ctx context.Context, chat *agentChat, lead *Lead
 		err = tx.QueryRow(ctx, "INSERT INTO leads (id,payload) VALUES ($1,$2) RETURNING number", lead.ID, *lead).Scan(&chat.Number)
 		if err != nil {
 			return err
+		}
+		if chat.Finished == "handoff" && cause != nil {
+			snapshot := handoffSnapshot{Draft: chat.Draft, Cause: *cause, WindowResolved: chat.WindowResolved}
+			if err := insertHandoff(ctx, tx, lead.ID, version, snapshot, false); err != nil {
+				return err
+			}
 		}
 	}
 	chat.Version++

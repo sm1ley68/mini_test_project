@@ -8,6 +8,7 @@ import { Login, Manager } from "./Manager";
 import { EstimatePage } from "./EstimatePage";
 import { Settings } from "./Settings";
 import { Calendar } from "./Calendar";
+import { Automation } from "./Automation";
 import "@fontsource-variable/golos-text";
 import "./style.css";
 import "./workspace.css";
@@ -16,7 +17,8 @@ const path = window.location.pathname.replace(/\/$/, "") || "/";
 const isManager = path === "/manager";
 const isSettings = path === "/settings";
 const isSchedule = path === "/schedule";
-const isStaff = isManager || isSettings || isSchedule;
+const isAutomation = path === "/automation";
+const isStaff = isManager || isSettings || isSchedule || isAutomation;
 const useForm = new URLSearchParams(location.search).get("form") === "1";
 const estimateToken = path.startsWith("/estimate/") ? path.split("/")[2] : "";
 
@@ -29,7 +31,7 @@ function App() {
   const onLogout = useCallback(() => setAuthenticated(false), []);
 
   useEffect(() => {
-    if (estimateToken || isManager || isSchedule || (isSettings && !authenticated)) return;
+    if (estimateToken || isManager || isSchedule || isAutomation || (isSettings && !authenticated)) return;
     let alive = true;
     api<Services>("/services").then((response) => {
       if (alive) { setCatalog(response); setError(""); }
@@ -69,6 +71,7 @@ function App() {
       <nav className="nav" aria-label="Разделы">
         {isStaff && <a className="tab" href="/manager" aria-current={isManager ? "page" : undefined}>Очередь</a>}
         {isStaff && authenticated && <a className="tab" href="/schedule" aria-current={isSchedule ? "page" : undefined}>Расписание</a>}
+        {isStaff && authenticated && <a className="tab" href="/automation" aria-current={isAutomation ? "page" : undefined}>Автоматизация</a>}
         {isStaff && authenticated && <a className="tab" href="/settings" aria-current={isSettings ? "page" : undefined}>Настройки</a>}
         {isStaff && authenticated ? <button className="tab" type="button" onClick={() => void logout()}>Выйти</button>
           : !isStaff && <a className="tab" href="/manager">Кабинет менеджера</a>}
@@ -83,6 +86,7 @@ function App() {
         {authenticated === false && <Login onLogin={() => setAuthenticated(true)} />}
         {authenticated && isManager && <Manager onLogout={onLogout} />}
         {authenticated && isSchedule && <Calendar />}
+        {authenticated && isAutomation && <Automation />}
         {authenticated && isSettings && catalog && <Settings services={catalog.services}
           onSave={updateService} onLogout={onLogout} onReload={() => setRevision((value) => value + 1)} />}
       </> : <>

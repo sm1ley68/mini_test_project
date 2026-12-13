@@ -89,6 +89,7 @@ func run(log *slog.Logger) error {
 		}
 		defer demoServer.Close()
 		app.crm = crm
+		app.demo = true
 		log.Info("Demo CRM MCP enabled")
 	}
 	if key := os.Getenv("POLZA_API_KEY"); key != "" {
@@ -146,7 +147,7 @@ func spa(dir string) http.Handler {
 			return
 		}
 		path := r.URL.Path
-		if path == "/" || path == "/manager" || path == "/settings" || path == "/schedule" || (strings.HasPrefix(path, "/request/") || strings.HasPrefix(path, "/estimate/")) {
+		if path == "/" || path == "/manager" || path == "/settings" || path == "/schedule" || path == "/automation" || (strings.HasPrefix(path, "/request/") || strings.HasPrefix(path, "/estimate/")) {
 			w.Header().Set("Cache-Control", "no-cache")
 			http.ServeFile(w, r, filepath.Join(dir, "index.html"))
 			return

@@ -88,6 +88,8 @@ type Analysis struct {
 	WindowChoiceNeeded bool         `json:"windowChoiceNeeded,omitempty"`
 	WindowCountNeeded  bool         `json:"windowCountNeeded,omitempty"`
 	Unpriced           string       `json:"unpriced,omitempty"`
+	Oven               *OvenWork    `json:"oven,omitempty"`
+	OvenRule           *OvenRule    `json:"ovenRule,omitempty"`
 }
 
 type Event struct {
@@ -116,6 +118,7 @@ type Lead struct {
 	OrderCheck     *OrderAudit `json:"orderCheck,omitempty"`
 	OrderPlan      *BudgetPlan `json:"orderPlan,omitempty"`
 	ManagerReason  string      `json:"managerReason,omitempty"`
+	Oven           *OvenWork   `json:"oven,omitempty"`
 	AutoConfirmed  bool        `json:"autoConfirmed,omitempty"`
 }
 

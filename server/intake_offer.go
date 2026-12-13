@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -18,12 +19,14 @@ func describeOrderRequest(analysis *Analysis) {
 		analysis.WindowChoiceNeeded = !analysis.WindowCountNeeded &&
 			analysis.Intent.RequiredWindows == analysis.Intent.Windows && !allRequired.MatchString(analysis.Text)
 	}
-	if match := unsupportedCleaning.FindStringSubmatch(analysis.Text); match != nil {
-		analysis.Unpriced = match[1]
-		return
+	for _, match := range unsupportedCleaning.FindAllStringSubmatch(analysis.Text, -1) {
+		if analysis.Oven == nil || !strings.HasPrefix(strings.ToLower(match[1]), "духовк") {
+			analysis.Unpriced = match[1]
+			return
+		}
 	}
 	for _, extra := range extraCleaning.FindAllString(analysis.Text, -1) {
-		if !windowMention.MatchString(extra) {
+		if !windowMention.MatchString(extra) && (analysis.Oven == nil || !strings.Contains(analysis.Oven.Evidence, strings.TrimSpace(extra))) {
 			analysis.Unpriced = extra
 			return
 		}
@@ -66,9 +69,6 @@ func managerReason(draft Analysis, fields Fields, intent *OrderIntent) string {
 }
 
 func makeAutomaticOffer(lead *Lead, draft Analysis, input *OrderIntent, choice string, now time.Time) error {
-	if reason := offerBlocker(draft, lead.Fields, input); reason != "" {
-		return errors.New(reason)
-	}
 	if !lead.ReadyAtIntake {
 		return errors.New("Заполните обязательные поля, чтобы согласовать смету онлайн.")
 	}
@@ -79,7 +79,12 @@ func makeAutomaticOffer(lead *Lead, draft Analysis, input *OrderIntent, choice s
 	if input != nil {
 		intent = *input
 	}
-	plan := planBudget(lead.Service, lead.Fields, intent)
+	draft.Fields, draft.Intent = lead.Fields, &intent
+	decision := evaluateCleaning(draft, true)
+	if decision.Estimate == nil {
+		return errors.New(decision.Text)
+	}
+	plan := decision.Plan
 	if choice == "" && plan.OverBy == 0 {
 		choice = "full"
 	}
@@ -91,8 +96,10 @@ func makeAutomaticOffer(lead *Lead, draft Analysis, input *OrderIntent, choice s
 		lead.Order = &Order{Confirmations: []Confirmation{}}
 	}
 	lead.Order.Intent, lead.Order.Selection = intent, choice
+	lead.Order.Oven = decision.Oven
 	lead.Order.Offer = createOffer(1, *estimate, intent, now)
 	lead.Order.Offer.Automatic = true
+	lead.Order.Offer.RequestedOven = decision.Oven
 	lead.Events = append(lead.Events, Event{At: now, Action: "auto_estimate"})
 	return nil
 }
