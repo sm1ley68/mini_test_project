@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, display, leadNumber, message, type Analysis, type BudgetPlan, type Option, type OrderIntent, type Quote, type Receipt, type Service } from "./api";
 import { Alert, Button, FieldInput, Price, origin } from "./components";
 import { BudgetFields, BudgetOptions, budgetExample, emptyIntent } from "./Budget";
+import { focusWithoutJump, SmoothRegion, UpdateIndicator } from "./motion";
 
 type Stage = "request" | "review" | "done";
 const steps: [Stage, string][] = [["request", "Запрос"], ["review", "Уточнение и проверка"], ["done", "Отправка"]];
@@ -37,7 +38,7 @@ export function Client({ service, services }: { service: Service; services: Serv
   const previousStage = useRef<Stage>("request");
 
   useEffect(() => {
-    if (previousStage.current !== stage) heading.current?.focus();
+    if (previousStage.current !== stage) focusWithoutJump(heading.current);
     previousStage.current = stage;
   }, [stage]);
 
@@ -145,101 +146,106 @@ export function Client({ service, services }: { service: Service; services: Serv
       </nav>
     </header>
     <div className="client-grid">
-      <section className="panel pad">
+      <section className="panel pad manual-intake">
+        {(busy || planning) && <UpdateIndicator>Обновляем заявку…</UpdateIndicator>}
         <ol className="steps" aria-label="Этапы заявки">
           {steps.map(([key, label]) => <li key={key} aria-current={key === stage ? "step" : undefined}>{label}</li>)}
         </ol>
-        <Alert text={error} />
-        {stage === "request" && <form onSubmit={(event) => { event.preventDefault(); void analyze(); }}>
-          <h2 tabIndex={-1} ref={heading}>Что нужно сделать?</h2>
-          <p className="muted">Опишите задачу своими словами. Телефон или почту можно будет указать отдельно.</p>
-          <label className="label">
-            <span>Ваш запрос</span>
-            <textarea required minLength={4} maxLength={2400} ref={textarea} value={text}
-              onChange={(event) => setText(event.target.value)}
-              placeholder={service.id === "cleaning" ? "Нужна уборка после ремонта…" : "Стиральная машина перестала сливать воду…"} />
-          </label>
-          <div className="controls">
-            <Button kind="primary" type="submit" disabled={busy}>{busy ? "Разбираем запрос…" : "Разобрать запрос"}</Button>
-            <Button disabled={busy} onClick={() => { setText(service.example); textarea.current?.focus(); }}>Подставить пример</Button>
-            <Button kind="text" disabled={busy} onClick={() => void analyze(true)}>Заполнить вручную</Button>
-            {service.id === "cleaning" && <Button kind="text" disabled={busy} onClick={() => {
-              setText(budgetExample); textarea.current?.focus();
-            }}>Пример с бюджетом</Button>}
-          </div>
-        </form>}
-        {stage === "review" && analysis && <form onSubmit={submit}>
-          <h2 tabIndex={-1} ref={heading}>Проверьте заявку</h2>
-          <p className="muted">
-            {analysis.mode === "fallback"
-              ? "ИИ сейчас недоступен. Мы выполнили локальный разбор, проверьте параметры перед отправкой."
-              : "Уточните недостающие данные и оставьте контакт. Дату визита подтвердит менеджер."}
-          </p>
-          {toAsk.length > 0 && <div className="input-grid">
-            {toAsk.map((field) => <FieldInput key={field.key} field={field} date={analysis.date}
-              value={values[field.key] ?? ""} onChange={(value) => fieldChanged(field.key, value)} />)}
-          </div>}
-          {optional.length > 0 && <details className="source edit-detected">
-            <summary>{toAsk.length ? "Исправить найденное или добавить детали" : "Изменить параметры заявки"}</summary>
-            <div className="input-grid">
-              {optional.map((field) => <FieldInput key={field.key} field={field} date={analysis.date}
-                value={values[field.key] ?? ""} detail={origin(analysis.fields[field.key])}
-                onChange={(value) => fieldChanged(field.key, value)} />)}
+        <SmoothRegion className="manual-stage">
+          <Alert text={error} />
+          {stage === "request" && <form onSubmit={(event) => { event.preventDefault(); void analyze(); }}>
+            <h2 tabIndex={-1} ref={heading}>Что нужно сделать?</h2>
+            <p className="muted">Опишите задачу своими словами. Телефон или почту можно будет указать отдельно.</p>
+            <label className="label">
+              <span>Ваш запрос</span>
+              <textarea required minLength={4} maxLength={2400} ref={textarea} value={text}
+                onChange={(event) => setText(event.target.value)}
+                placeholder={service.id === "cleaning" ? "Нужна уборка после ремонта…" : "Стиральная машина перестала сливать воду…"} />
+            </label>
+            <div className="controls">
+              <Button kind="primary" type="submit" disabled={busy}>Разобрать запрос</Button>
+              <Button disabled={busy} onClick={() => { setText(service.example); textarea.current?.focus(); }}>Подставить пример</Button>
+              <Button kind="text" disabled={busy} onClick={() => void analyze(true)}>Заполнить вручную</Button>
+              {service.id === "cleaning" && <Button kind="text" disabled={busy} onClick={() => {
+                setText(budgetExample); textarea.current?.focus();
+              }}>Пример с бюджетом</Button>}
             </div>
-          </details>}
-          {selected.id === "cleaning" && <section className="order-box" aria-label="Смета под бюджет">
-            <h3>Смета под бюджет</h3>
-            {intent ? <>
-              <p className="muted">Укажите предельную сумму и сколько окон обязательно помыть за этот визит.</p>
-              <fieldset disabled={planning || busy}>
-                <BudgetFields intent={intent} onChange={(updated) => { setIntent(updated); resetPlan(); }} />
-              </fieldset>
-              <Alert text={planError} />
-              <div className="controls">
-                <Button disabled={planning || busy} onClick={() => void calculate()}>{planning ? "Считаем…" : "Рассчитать варианты"}</Button>
-                <Button kind="text" disabled={planning || busy} onClick={() => { setIntent(undefined); resetPlan(); }}>Убрать подбор</Button>
+          </form>}
+          {stage === "review" && analysis && <form onSubmit={submit}>
+            <h2 tabIndex={-1} ref={heading}>Проверьте заявку</h2>
+            <p className="muted">
+              {analysis.mode === "fallback"
+                ? "ИИ сейчас недоступен. Мы выполнили локальный разбор, проверьте параметры перед отправкой."
+                : "Уточните недостающие данные и оставьте контакт. Дату визита подтвердит менеджер."}
+            </p>
+            {toAsk.length > 0 && <div className="input-grid">
+              {toAsk.map((field) => <FieldInput key={field.key} field={field} date={analysis.date}
+                value={values[field.key] ?? ""} onChange={(value) => fieldChanged(field.key, value)} />)}
+            </div>}
+            {optional.length > 0 && <details className="source edit-detected">
+              <summary>{toAsk.length ? "Исправить найденное или добавить детали" : "Изменить параметры заявки"}</summary>
+              <div className="input-grid">
+                {optional.map((field) => <FieldInput key={field.key} field={field} date={analysis.date}
+                  value={values[field.key] ?? ""} detail={origin(analysis.fields[field.key])}
+                  onChange={(value) => fieldChanged(field.key, value)} />)}
               </div>
-              {plan && <BudgetOptions plan={plan} intent={intent} choice={choice} onChoose={setChoice} />}
-            </> : <Button onClick={() => setIntent(emptyIntent)}>Добавить бюджет и окна</Button>}
-          </section>}
-          <div className="input-grid contacts">
-            <label className="label"><span>Как к вам обращаться</span>
-              <input autoComplete="name" required minLength={2} maxLength={80}
-                value={customer} onChange={(event) => setCustomer(event.target.value)} />
-            </label>
-            <label className="label"><span>Телефон или почта</span>
-              <input required minLength={5} maxLength={120} value={contact}
-                onChange={(event) => setContact(event.target.value)} placeholder="+7… или name@example.ru" />
-            </label>
-          </div>
-          {missing.length > 0 && <p className="notice">Можно отправить заявку с пропусками. Менеджер сможет уточнить детали по вашему контакту.</p>}
-          <div className="controls">
-            <Button type="submit" kind="primary" disabled={busy || planning}>
-              {busy ? "Отправляем…" : missing.length ? "Передать на уточнение" : "Передать менеджеру"}
-            </Button>
-            <Button kind="text" disabled={busy} onClick={() => startOver(false)}>Изменить запрос</Button>
-          </div>
-        </form>}
-        {stage === "done" && receipt && <div className="receipt">
-          <span className="status good">В очереди</span>
-          <h2 tabIndex={-1} ref={heading}>Заявка {leadNumber(receipt.number)} передана</h2>
-          <p className="muted">{receipt.ready
-            ? "Менеджер получил параметры и свяжется с вами для подтверждения."
-            : "Менеджер получил запрос и свяжется с вами, чтобы уточнить детали."}</p>
-          <div className="controls"><Button onClick={() => startOver(true)}>Новая заявка</Button></div>
-        </div>}
+            </details>}
+            {selected.id === "cleaning" && <section className="order-box" aria-label="Смета под бюджет">
+              <h3>Смета под бюджет</h3>
+              {intent ? <>
+                <p className="muted">Укажите предельную сумму и сколько окон обязательно помыть за этот визит.</p>
+                <fieldset disabled={planning || busy}>
+                  <BudgetFields intent={intent} onChange={(updated) => { setIntent(updated); resetPlan(); }} />
+                </fieldset>
+                <Alert text={planError} />
+                <div className="controls">
+                  <Button disabled={planning || busy} onClick={() => void calculate()}>Рассчитать варианты</Button>
+                  <Button kind="text" disabled={planning || busy} onClick={() => { setIntent(undefined); resetPlan(); }}>Убрать подбор</Button>
+                </div>
+                {plan && <BudgetOptions plan={plan} intent={intent} choice={choice} onChoose={setChoice} />}
+              </> : <Button onClick={() => setIntent(emptyIntent)}>Добавить бюджет и окна</Button>}
+            </section>}
+            <div className="input-grid contacts">
+              <label className="label"><span>Как к вам обращаться</span>
+                <input autoComplete="name" required minLength={2} maxLength={80}
+                  value={customer} onChange={(event) => setCustomer(event.target.value)} />
+              </label>
+              <label className="label"><span>Телефон или почта</span>
+                <input required minLength={5} maxLength={120} value={contact}
+                  onChange={(event) => setContact(event.target.value)} placeholder="+7… или name@example.ru" />
+              </label>
+            </div>
+            {missing.length > 0 && <p className="notice">Можно отправить заявку с пропусками. Менеджер сможет уточнить детали по вашему контакту.</p>}
+            <div className="controls">
+              <Button type="submit" kind="primary" disabled={busy || planning}>
+                {missing.length ? "Передать на уточнение" : "Передать менеджеру"}
+              </Button>
+              <Button kind="text" disabled={busy} onClick={() => startOver(false)}>Изменить запрос</Button>
+            </div>
+          </form>}
+          {stage === "done" && receipt && <div className="receipt">
+            <span className="status good">В очереди</span>
+            <h2 tabIndex={-1} ref={heading}>Заявка {leadNumber(receipt.number)} передана</h2>
+            <p className="muted">{receipt.ready
+              ? "Менеджер получил параметры и свяжется с вами для подтверждения."
+              : "Менеджер получил запрос и свяжется с вами, чтобы уточнить детали."}</p>
+            <div className="controls"><Button onClick={() => startOver(true)}>Новая заявка</Button></div>
+          </div>}
+        </SmoothRegion>
       </section>
       <aside className="panel pad client-side" aria-label="Параметры заявки">
-        <h2>{stage === "request" ? "Что будет в заявке" : "Что уже известно"}</h2>
-        {stage === "request" ? <ul className="field-list">
-          {service.fields.map((field) => <li key={field.key}><strong>{field.label}</strong><span>{field.required ? "Обязательно" : "По желанию"}</span></li>)}
-        </ul> : <>
-          {suggested.length > 0 ? <ul className="field-list">{suggested.map((field) =>
-            <li key={field.key}><strong>{field.label}</strong><span>{display(field, values[field.key])}</span></li>)}
-          </ul> : <p className="muted">Здесь появятся параметры заказа.</p>}
-          <Price service={selected} quote={currentQuote(selected, values)} baseOnly={!!intent} />
-        </>}
-        {stage === "request" && <p className="muted side-note">{service.policy === "area" ? "Покажем ориентир по цене до отправки заявки." : "Мастер подтвердит цену после диагностики."}</p>}
+        <SmoothRegion>
+          <h2>{stage === "request" ? "Что будет в заявке" : "Что уже известно"}</h2>
+          {stage === "request" ? <ul className="field-list">
+            {service.fields.map((field) => <li key={field.key}><strong>{field.label}</strong><span>{field.required ? "Обязательно" : "По желанию"}</span></li>)}
+          </ul> : <>
+            {suggested.length > 0 ? <ul className="field-list">{suggested.map((field) =>
+              <li key={field.key}><strong>{field.label}</strong><span>{display(field, values[field.key])}</span></li>)}
+            </ul> : <p className="muted">Здесь появятся параметры заказа.</p>}
+            <Price service={selected} quote={currentQuote(selected, values)} baseOnly={!!intent} />
+          </>}
+          {stage === "request" && <p className="muted side-note">{service.policy === "area" ? "Покажем ориентир по цене до отправки заявки." : "Мастер подтвердит цену после диагностики."}</p>}
+        </SmoothRegion>
       </aside>
     </div>
   </>;

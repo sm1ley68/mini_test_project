@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, leadNumber, message, type Schedule } from "./api";
 import { Alert, Button } from "./components";
+import { SmoothRegion, UpdateIndicator } from "./motion";
 import { businessDay, calendarDate, durationLabel, visitHours } from "./VisitBooking";
 
 function offset(day: string, delta: number) {
@@ -57,46 +58,49 @@ export function Calendar() {
         <p>Записи и загрузка бригад по данным CRM.</p></div>
       <Button onClick={() => load()} disabled={busy}>Обновить</Button>
     </header>
-    <Alert text={error} />
-    {agenda?.enabled === false && <p className="notice">Расписание CRM не подключено.</p>}
-    {agenda?.enabled && range && <div className="calendar-toolbar panel">
-      <label className="label"><span>Начало периода</span>
-        <input type="date" min={today} max={lastDay} value={from || range.from} disabled={busy}
-          onChange={(event) => { if (event.target.value) load(event.target.value); }} />
-      </label>
-      <div className="calendar-nav">
-        <Button onClick={() => { const previous = offset(range.from, -7); load(previous < today ? today : previous); }}
-          disabled={busy || range.from <= today}>Назад</Button>
-        <Button onClick={() => load(offset(range.from, 7))} disabled={busy || range.to >= lastDay}>Вперёд</Button>
-      </div>
-      <p className="muted">{zone}</p>
-    </div>}
-    {busy && <p className="notice motion-pending" role="status">Загружаем расписание…</p>}
-    {!busy && !error && agenda?.enabled && <div className="calendar-grid">
-      {days.map((day) => <section key={day} className="calendar-day panel">
-        <h2>{calendarDate(day, true)}</h2>
-        {agenda.loads?.filter((load) => load.day === day).map((load) => {
-          const used = load.workMinutes + load.travelMinutes;
-          return <div key={load.crew} className="calendar-load">
-            <div><strong>{load.crew}</strong><span>{durationLabel(used)} / {durationLabel(load.capacityMinutes)}</span></div>
-            <meter min={0} max={load.capacityMinutes} value={Math.min(used, load.capacityMinutes)}
-              aria-label={`Загрузка · ${load.crew}, ${calendarDate(day, true)}`} />
-            <small>Уборка {durationLabel(load.workMinutes)} · дорога {durationLabel(load.travelMinutes)}</small>
-          </div>;
-        })}
-        {(groups.get(day) ?? []).length === 0 && <p className="muted">Выездов нет</p>}
-        {(groups.get(day) ?? []).map(({ slot, state, number, orderId }) => <article key={slot.id} className="calendar-slot">
-          <div className="calendar-slot-time">
-            <strong>{visitHours(slot.start, slot.end, zone)}</strong>
-            <span>{slot.crew}</span>
-          </div>
-          {number && orderId ? <a className="calendar-link" href={`/manager?lead=${encodeURIComponent(orderId)}`}>
-            Заявка {leadNumber(number)}
-          </a> : <span className={`status ${state === "booked" ? "good" : "neutral"}`}>
-            {number ? `Заявка ${leadNumber(number)}` : slotStatus[state] ?? "Недоступно"}
-          </span>}
-        </article>)}
-      </section>)}
-    </div>}
+    <SmoothRegion>
+      <Alert text={error} />
+      {agenda?.enabled === false && <p className="notice">Расписание CRM не подключено.</p>}
+      {agenda?.enabled && range && <div className="calendar-toolbar panel">
+        {busy && <UpdateIndicator>Загружаем расписание…</UpdateIndicator>}
+        <label className="label"><span>Начало периода</span>
+          <input type="date" min={today} max={lastDay} value={(busy && from) || range.from} disabled={busy}
+            onChange={(event) => { if (event.target.value) load(event.target.value); }} />
+        </label>
+        <div className="calendar-nav">
+          <Button onClick={() => { const previous = offset(range.from, -7); load(previous < today ? today : previous); }}
+            disabled={busy || range.from <= today}>Назад</Button>
+          <Button onClick={() => load(offset(range.from, 7))} disabled={busy || range.to >= lastDay}>Вперёд</Button>
+        </div>
+        <p className="muted">{zone}</p>
+      </div>}
+      {busy && !agenda && <p className="notice motion-pending" role="status">Загружаем расписание…</p>}
+      {agenda?.enabled && <div className="calendar-grid" aria-busy={busy}>
+        {days.map((day) => <section key={day} className="calendar-day panel">
+          <h2>{calendarDate(day, true)}</h2>
+          {agenda.loads?.filter((load) => load.day === day).map((load) => {
+            const used = load.workMinutes + load.travelMinutes;
+            return <div key={load.crew} className="calendar-load">
+              <div><strong>{load.crew}</strong><span>{durationLabel(used)} / {durationLabel(load.capacityMinutes)}</span></div>
+              <meter min={0} max={load.capacityMinutes} value={Math.min(used, load.capacityMinutes)}
+                aria-label={`Загрузка · ${load.crew}, ${calendarDate(day, true)}`} />
+              <small>Уборка {durationLabel(load.workMinutes)} · дорога {durationLabel(load.travelMinutes)}</small>
+            </div>;
+          })}
+          {(groups.get(day) ?? []).length === 0 && <p className="muted">Выездов нет</p>}
+          {(groups.get(day) ?? []).map(({ slot, state, number, orderId }) => <article key={slot.id} className="calendar-slot">
+            <div className="calendar-slot-time">
+              <strong>{visitHours(slot.start, slot.end, zone)}</strong>
+              <span>{slot.crew}</span>
+            </div>
+            {number && orderId ? <a className="calendar-link" href={`/manager?lead=${encodeURIComponent(orderId)}`}>
+              Заявка {leadNumber(number)}
+            </a> : <span className={`status ${state === "booked" ? "good" : "neutral"}`}>
+              {number ? `Заявка ${leadNumber(number)}` : slotStatus[state] ?? "Недоступно"}
+            </span>}
+          </article>)}
+        </section>)}
+      </div>}
+    </SmoothRegion>
   </>;
 }

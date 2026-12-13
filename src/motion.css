@@ -26,15 +26,40 @@
 }
 .desk-tab-pane { display: flow-root; }
 
-.journal details > summary {
+.smooth-region { min-width: 0; overflow-clip-margin: 4px; }
+.smooth-content { display: flow-root; }
+
+.automation-content, .agent-dialog, .calendar-toolbar, .estimate-page,
+.journal-audit, .login, .manual-intake, .visit-panel { position: relative; }
+.automation-editor > .smooth-content { display: grid; gap: 14px; }
+.automation-editor > .smooth-content:not(:empty) { padding-block-start: 14px; }
+
+.update-indicator {
+  position: absolute;
+  inset: 3px 12px auto;
+  height: 2px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: #d7e3c9;
+  pointer-events: none;
+}
+.update-indicator::after {
+  display: block;
+  height: 100%;
+  background: #64864e;
+  content: "";
+}
+.journal-audit .update-indicator { inset-block-start: -4px; }
+
+:is(.journal, .automation-examples, .manual-stage) details > summary {
   display: flex;
   align-items: baseline;
   gap: 9px;
   list-style: none;
   cursor: pointer;
 }
-.journal details > summary::-webkit-details-marker { display: none; }
-.journal details > summary::before {
+:is(.journal, .automation-examples, .manual-stage) details > summary::-webkit-details-marker { display: none; }
+:is(.journal, .automation-examples, .manual-stage) details > summary::before {
   align-self: center;
   flex: 0 0 6px;
   height: 6px;
@@ -43,7 +68,11 @@
   rotate: 45deg;
   content: "";
 }
-.journal details[open] > summary::before { rotate: 135deg; }
+.automation-examples details > summary::before {
+  align-self: flex-start;
+  margin-block-start: calc((1lh - 6px) / 2);
+}
+:is(.journal, .automation-examples, .manual-stage) details[open] > summary::before { rotate: 135deg; }
 
 .motion-pending { display: flex; align-items: center; gap: 9px; }
 .motion-pending::before {
@@ -85,75 +114,55 @@
   }
 
   @keyframes motion-reveal {
-    from { opacity: var(--motion-start-opacity, .42); translate: 0 var(--motion-distance, 7px); }
+    from { opacity: .88; translate: 0 3px; }
     to { opacity: 1; translate: 0 0; }
   }
   @keyframes motion-confirm {
-    from { scale: .66; }
-    70% { scale: 1.12; }
+    from { scale: .87; }
+    70% { scale: 1.035; }
     to { scale: 1; }
   }
   @keyframes motion-spin { to { rotate: 1turn; } }
+  @keyframes motion-progress {
+    from { translate: -100% 0; }
+    to { translate: 250% 0; }
+  }
+  .update-indicator::after { width: 40%; animation: motion-progress 1.05s ease-in-out infinite; }
 
-  .page-head h1 {
-    --motion-distance: 10px;
-    animation: motion-reveal 360ms var(--motion-settle) backwards;
-  }
-  .page-head h1 + p {
-    animation: motion-reveal 265ms var(--motion-settle) 45ms backwards;
-  }
-  .agent-current, .lead-document, .lead-desk, .motion-result, .estimate-page {
-    animation: motion-reveal 260ms var(--motion-settle) backwards;
-  }
-  .agent-current { --motion-start-opacity: .55; }
-  .lead-document, .lead-desk { --motion-start-opacity: .64; }
-  .lead-desk { animation-delay: 42ms; }
-  .desk-tab-pane, .manager-reveal {
-    --motion-distance: 5px;
-    --motion-start-opacity: .62;
-    animation: motion-reveal 205ms var(--motion-settle) backwards;
-  }
-  .desk-tabs::after { transition: inset-inline-start 245ms var(--motion-settle); }
-  .journal details > summary::before { transition: rotate 190ms var(--motion-settle); }
-  .readiness-meter i { transition: width 350ms var(--motion-settle); }
-  .audit-counts > span {
-    --motion-distance: 4px;
-    animation: motion-reveal 210ms var(--motion-settle) var(--motion-stagger, 25ms) backwards;
-  }
-  .audit-counts > :nth-child(2) { --motion-stagger: 60ms; }
-  .audit-counts > :nth-child(3) { --motion-stagger: 95ms; }
-  .visit-confirmed { animation: motion-reveal 275ms var(--motion-settle) backwards; }
-  .visit-success-mark { animation: motion-confirm 325ms var(--motion-settle) 40ms backwards; }
-  .motion-pending::before { animation: motion-spin 780ms linear infinite; }
+  @view-transition { navigation: auto; }
+  @keyframes motion-page-out { to { opacity: 0; } }
+  @keyframes motion-page-in { from { opacity: 0; } }
+  ::view-transition { pointer-events: none; }
+  ::view-transition-group(root) { animation-duration: 185ms; }
+  ::view-transition-old(root) { animation: motion-page-out 155ms ease-out both; }
+  ::view-transition-new(root) { animation: motion-page-in 185ms ease-out both; }
 
-  .calendar-day, .automation-counts > strong, .visit-slots > .visit-slot:nth-of-type(-n + 4) {
-    --motion-distance: 5px;
-    animation: motion-reveal 235ms var(--motion-settle) var(--motion-stagger, 0ms) backwards;
-  }
-  .calendar-day:nth-child(2), .automation-counts > :nth-child(2), .visit-slot:nth-of-type(2) { --motion-stagger: 32ms; }
-  .calendar-day:nth-child(3), .automation-counts > :nth-child(3), .visit-slot:nth-of-type(3) { --motion-stagger: 64ms; }
-  .calendar-day:nth-child(4), .visit-slot:nth-of-type(4) { --motion-stagger: 96ms; }
-  .calendar-day:nth-child(5) { --motion-stagger: 128ms; }
-  .calendar-day:nth-child(6) { --motion-stagger: 160ms; }
-  .calendar-day:nth-child(7) { --motion-stagger: 192ms; }
-
-  .journal details[open] > :not(summary), .automation-examples details[open] > :not(summary) {
-    --motion-distance: 4px;
+  .agent-current, .lead-layout, .motion-result, .desk-tab-pane, .manager-reveal,
+  .manual-stage > .smooth-content > :is(form, .receipt), .calendar-day, .visit-slot, .visit-confirmed {
     animation: motion-reveal 190ms var(--motion-settle) backwards;
   }
+  .desk-tabs::after { transition: inset-inline-start 215ms var(--motion-settle); }
+  :is(.journal, .automation-examples, .manual-stage) details > summary::before { transition: rotate 190ms var(--motion-settle); }
+  .readiness-meter i { transition: width 350ms var(--motion-settle); }
+  .visit-success-mark { animation: motion-confirm 235ms var(--motion-settle) 20ms backwards; }
+  .motion-pending::before { animation: motion-spin 780ms linear infinite; }
+
+  :is(.journal, .automation-examples, .manual-stage) details[open] > :not(summary) {
+    animation: motion-reveal 170ms var(--motion-settle) backwards;
+  }
   @supports selector(details::details-content) and (interpolate-size: allow-keywords) {
-    .journal details { interpolate-size: allow-keywords; }
-    .journal details::details-content {
+    :is(.journal, .automation-examples, .manual-stage) details { interpolate-size: allow-keywords; }
+    :is(.journal, .automation-examples, .manual-stage) details::details-content {
       block-size: 0;
       opacity: 0;
       overflow: clip;
       transition: block-size 240ms var(--motion-settle), opacity 175ms, content-visibility 240ms allow-discrete;
     }
-    .journal details[open]::details-content { block-size: auto; opacity: 1; }
-    .journal details[open] > :not(summary) { animation: none; }
+    :is(.journal, .automation-examples, .manual-stage) details[open]::details-content { block-size: auto; opacity: 1; }
+    :is(.journal, .automation-examples, .manual-stage) details[open] > :not(summary) { animation: none; }
   }
   .button, .tab, .choice, .visit-slot, .queue-row, .automation-group, .desk-tabs button {
-    transition: background-color 155ms, border-color 155ms, color 155ms, box-shadow 155ms, scale 135ms var(--motion-press), translate 150ms var(--motion-press);
+    transition: background-color 155ms, border-color 155ms, color 155ms, opacity 140ms, box-shadow 155ms, scale 135ms var(--motion-press), translate 150ms var(--motion-press);
   }
   .queue-row::before { scale: 1 .55; transition: opacity 155ms, scale 195ms var(--motion-settle); }
   .queue-row.selected::before { scale: 1; }

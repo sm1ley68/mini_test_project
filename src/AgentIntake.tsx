@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, leadNumber, message, money, type Estimate, type ExtraLine, type Service } from "./api";
 import { EstimateLines } from "./Budget";
 import { Alert, Button } from "./components";
+import { focusWithoutJump, SmoothRegion, UpdateIndicator } from "./motion";
 import { VisitPicker } from "./VisitBooking";
 
 type Step = "kind" | "area" | "window_count" | "window_choice" | "oven_type" | "oven_count" | "oven_choice"
@@ -89,7 +90,7 @@ export function AgentIntake({ service }: { service: Service }) {
   }, [service.id]);
 
   useEffect(() => {
-    if (chat?.version && chat.version > 1) promptHeading.current?.focus();
+    if (chat?.version && chat.version > 1) focusWithoutJump(promptHeading.current);
   }, [chat?.version]);
 
   function update(result: Chat) {
@@ -154,118 +155,120 @@ export function AgentIntake({ service }: { service: Service }) {
     </header>
     <div className="agent-layout">
       <section className="panel pad agent-dialog" aria-label="Диалог с помощником">
-        <Alert text={error} />
-        {loading && <p className="muted motion-pending" role="status">Загружаем диалог…</p>}
-        {!loading && !chat && <form onSubmit={start}>
-          <div className="agent-message agent-message-bot agent-current">
-            <h2>Что нужно сделать?</h2>
-            <p>{cleaning ? "Напишите, какая уборка нужна и что для вас важно. Например, укажите площадь, окна или бюджет."
-              : "Напишите, что произошло с устройством. Если знаете модель, добавьте её в запрос."}</p>
-          </div>
-          <label className="label"><span>Ваш запрос</span>
-            <textarea required minLength={4} maxLength={2400} disabled={busy}
-              value={text} onChange={(event) => setText(event.target.value)} />
-          </label>
-          <div className="controls">
-            <Button type="submit" kind="primary" disabled={busy}>{busy ? "Разбираем запрос…" : "Отправить помощнику"}</Button>
-            <Button disabled={busy} onClick={() => setText(cleaning ? cleaningExample : service.example)}>Подставить пример</Button>
-          </div>
-        </form>}
-        {chat && prompt && <>
-          <div className="agent-thread" aria-label="Переписка">
-            {chat.messages.map((entry, index) => <div key={index} className={`agent-message ${entry.role === "agent" ? "agent-message-bot" : "agent-message-client"}`}>
-              <span>{entry.role === "agent" ? "Помощник" : "Вы"}</span><p>{entry.text}</p>
-            </div>)}
-            <div className="agent-message agent-message-bot agent-current" key={`prompt-${chat.version}`}>
-              <span>Помощник</span><h2 tabIndex={-1} ref={promptHeading}>{prompt.text}</h2>
-              {prompt.estimate && <div className="agent-estimate">
-                {prompt.fullTotal && prompt.fullTotal > prompt.estimate.total
-                  ? <p>Полный заказ · {money(prompt.fullTotal)}. Вариант в бюджете · {money(prompt.estimate.total)}.</p> : null}
-                <EstimateLines estimate={prompt.estimate} />
-                {!!prompt.remaining && <p>{prompt.step === "done" ? "Отложенные окна" : "Отложим окна"} · {prompt.remaining} шт.</p>}
-                {!!prompt.deferredOvens && <p>Отложим мытьё духовки · {prompt.deferredOvens} шт.</p>}
-                {prompt.deferredExtras?.filter((extra) => extra.code !== "oven_inside").map((extra) =>
-                  <p key={extra.code}>Отложим · {extra.label} · {extra.count} {extra.unit}</p>)}
-              </div>}
-              {chat.number && <p>Заявка {leadNumber(chat.number)}</p>}
+        {busy && <UpdateIndicator>Помощник обрабатывает запрос…</UpdateIndicator>}
+        <SmoothRegion>
+          <Alert text={error} />
+          {loading && <p className="muted motion-pending" role="status">Загружаем диалог…</p>}
+          {!loading && !chat && <form onSubmit={start}>
+            <div className="agent-message agent-message-bot agent-current">
+              <h2>Что нужно сделать?</h2>
+              <p>{cleaning ? "Напишите, какая уборка нужна и что для вас важно. Например, укажите площадь, окна или бюджет."
+                : "Напишите, что произошло с устройством. Если знаете модель, добавьте её в запрос."}</p>
             </div>
-          </div>
-
-          {chat.estimateToken && <VisitPicker key={chat.estimateToken} token={chat.estimateToken} />}
-
-          {!revising && prompt.options && <div className="controls">
-            {prompt.options.map((option) => <Button key={option.value} disabled={busy}
-              onClick={() => void turn({ action: "answer", value: option.value })}>{option.label}</Button>)}
-          </div>}
-
-          {!revising && inputLabel && <form onSubmit={(event) => { event.preventDefault(); void turn({ action: "answer", value }); }}>
-            <label className="label">
-              <span>{inputLabel}</span>
-              <input
-                required value={value} onChange={(event) => setValue(event.target.value)}
-                type={prompt.step === "date" ? "date" : quantityStep || prompt.step === "area" || prompt.step === "window_count" ? "number" : "text"}
-                step={prompt.step === "area" ? "0.01" : "1"}
-                min={prompt.step === "date" ? chat.today : prompt.step === "area" || quantityStep ? "1" : "0"}
-                max={prompt.step === "area" ? "1000" : quantityStep ? "100" : prompt.step === "window_count" ? "30" : undefined}
-                maxLength={200} disabled={busy}
-              />
+            <label className="label"><span>Ваш запрос</span>
+              <textarea required minLength={4} maxLength={2400} disabled={busy}
+                value={text} onChange={(event) => setText(event.target.value)} />
             </label>
-            <div className="controls"><Button type="submit" kind="primary" disabled={busy}>Ответить</Button></div>
-          </form>}
-
-          {!revising && prompt.step === "contact" && <form onSubmit={(event) => {
-            event.preventDefault();
-            void turn({ action: "answer", name, contact });
-          }}>
-            <div className="input-grid">
-              <label className="label"><span>Как к вам обращаться</span><input
-                value={name} onChange={(event) => setName(event.target.value)} autoComplete="name" required minLength={2} maxLength={80} disabled={busy} /></label>
-              <label className="label"><span>Телефон или почта</span><input
-                value={contact} onChange={(event) => setContact(event.target.value)} required minLength={5} maxLength={120} disabled={busy} /></label>
+            <div className="controls">
+              <Button type="submit" kind="primary" disabled={busy}>Отправить помощнику</Button>
+              <Button disabled={busy} onClick={() => setText(cleaning ? cleaningExample : service.example)}>Подставить пример</Button>
             </div>
-            <div className="controls"><Button type="submit" kind="primary" disabled={busy}>Продолжить</Button></div>
           </form>}
-
-          {!revising && prompt.step === "confirm" && <form onSubmit={(event) => {
-            event.preventDefault();
-            void turn({ action: "confirm", reminder: consent ? reminder : "" });
-          }}>
-            {!!prompt.remaining && <>
-              <label className="order-check"><input type="checkbox" checked={consent} disabled={busy}
-                onChange={(event) => setConsent(event.target.checked)} />Напомнить про оставшиеся окна</label>
-              {consent && <label className="label order-date"><span>Дата напоминания</span>
-                <input type="date" min={chat.today} required value={reminder} disabled={busy}
-                  onChange={(event) => setReminder(event.target.value)} /></label>}
-            </>}
-            <div className="controls"><Button type="submit" kind="primary" disabled={busy}>Подтвердить смету</Button></div>
-          </form>}
-          {!revising && prompt.step === "handoff" && <div className="controls">
-            <Button kind="primary" disabled={busy} onClick={() => void turn({ action: "handoff" })}>Передать менеджеру</Button>
-          </div>}
-          {!revising && manualHelpSteps.includes(prompt.step) && <div className="controls">
-            <Button kind="text" disabled={busy} onClick={() => void turn({ action: "manual_help" })}>Нужна помощь менеджера</Button>
-          </div>}
-          {prompt.step === "done"
-            ? <div className="controls">
-              {chat.estimateToken && <a className="button primary" href={`/estimate/${chat.estimateToken}`}>Открыть смету</a>}
-              <Button onClick={reset}>Новая заявка</Button>
-            </div>
-            : revising ? <form className="agent-revise" onSubmit={(event) => {
-              event.preventDefault();
-              void turn({ action: "revise", value: revisionText });
-            }}>
-              <label className="label"><span>Обновлённый запрос</span><textarea
-                required minLength={4} maxLength={2400} value={revisionText}
-                onChange={(event) => setRevisionText(event.target.value)} disabled={busy} /></label>
-              <div className="controls">
-                <Button type="submit" kind="primary" disabled={busy}>Пересчитать по новому запросу</Button>
-                <Button kind="text" disabled={busy} onClick={() => setRevising(false)}>Отмена</Button>
+          {chat && prompt && <>
+            <div className="agent-thread" aria-label="Переписка">
+              {chat.messages.map((entry, index) => <div key={index} className={`agent-message ${entry.role === "agent" ? "agent-message-bot" : "agent-message-client"}`}>
+                <span>{entry.role === "agent" ? "Помощник" : "Вы"}</span><p>{entry.text}</p>
+              </div>)}
+              <div className="agent-message agent-message-bot agent-current" key={`prompt-${chat.version}`}>
+                <span>Помощник</span><h2 tabIndex={-1} ref={promptHeading}>{prompt.text}</h2>
+                {prompt.estimate && <div className="agent-estimate">
+                  {prompt.fullTotal && prompt.fullTotal > prompt.estimate.total
+                    ? <p>Полный заказ · {money(prompt.fullTotal)}. Вариант в бюджете · {money(prompt.estimate.total)}.</p> : null}
+                  <EstimateLines estimate={prompt.estimate} />
+                  {!!prompt.remaining && <p>{prompt.step === "done" ? "Отложенные окна" : "Отложим окна"} · {prompt.remaining} шт.</p>}
+                  {!!prompt.deferredOvens && <p>Отложим мытьё духовки · {prompt.deferredOvens} шт.</p>}
+                  {prompt.deferredExtras?.filter((extra) => extra.code !== "oven_inside").map((extra) =>
+                    <p key={extra.code}>Отложим · {extra.label} · {extra.count} {extra.unit}</p>)}
+                </div>}
+                {chat.number && <p>Заявка {leadNumber(chat.number)}</p>}
               </div>
-            </form> : <div className="controls">
-              <Button kind="text" disabled={busy} onClick={() => { setRevisionText(chat.request); setRevising(true); }}>Изменить запрос</Button>
+            </div>
+
+            {chat.estimateToken && <VisitPicker key={chat.estimateToken} token={chat.estimateToken} />}
+
+            {!revising && prompt.options && <div className="controls">
+              {prompt.options.map((option) => <Button key={option.value} disabled={busy}
+                onClick={() => void turn({ action: "answer", value: option.value })}>{option.label}</Button>)}
             </div>}
-          {busy && <p className="muted side-note motion-pending" role="status">Помощник обрабатывает ответ…</p>}
-        </>}
+
+            {!revising && inputLabel && <form onSubmit={(event) => { event.preventDefault(); void turn({ action: "answer", value }); }}>
+              <label className="label">
+                <span>{inputLabel}</span>
+                <input
+                  required value={value} onChange={(event) => setValue(event.target.value)}
+                  type={prompt.step === "date" ? "date" : quantityStep || prompt.step === "area" || prompt.step === "window_count" ? "number" : "text"}
+                  step={prompt.step === "area" ? "0.01" : "1"}
+                  min={prompt.step === "date" ? chat.today : prompt.step === "area" || quantityStep ? "1" : "0"}
+                  max={prompt.step === "area" ? "1000" : quantityStep ? "100" : prompt.step === "window_count" ? "30" : undefined}
+                  maxLength={200} disabled={busy}
+                />
+              </label>
+              <div className="controls"><Button type="submit" kind="primary" disabled={busy}>Ответить</Button></div>
+            </form>}
+
+            {!revising && prompt.step === "contact" && <form onSubmit={(event) => {
+              event.preventDefault();
+              void turn({ action: "answer", name, contact });
+            }}>
+              <div className="input-grid">
+                <label className="label"><span>Как к вам обращаться</span><input
+                  value={name} onChange={(event) => setName(event.target.value)} autoComplete="name" required minLength={2} maxLength={80} disabled={busy} /></label>
+                <label className="label"><span>Телефон или почта</span><input
+                  value={contact} onChange={(event) => setContact(event.target.value)} required minLength={5} maxLength={120} disabled={busy} /></label>
+              </div>
+              <div className="controls"><Button type="submit" kind="primary" disabled={busy}>Продолжить</Button></div>
+            </form>}
+
+            {!revising && prompt.step === "confirm" && <form onSubmit={(event) => {
+              event.preventDefault();
+              void turn({ action: "confirm", reminder: consent ? reminder : "" });
+            }}>
+              {!!prompt.remaining && <>
+                <label className="order-check"><input type="checkbox" checked={consent} disabled={busy}
+                  onChange={(event) => setConsent(event.target.checked)} />Напомнить про оставшиеся окна</label>
+                {consent && <label className="label order-date"><span>Дата напоминания</span>
+                  <input type="date" min={chat.today} required value={reminder} disabled={busy}
+                    onChange={(event) => setReminder(event.target.value)} /></label>}
+              </>}
+              <div className="controls"><Button type="submit" kind="primary" disabled={busy}>Подтвердить смету</Button></div>
+            </form>}
+            {!revising && prompt.step === "handoff" && <div className="controls">
+              <Button kind="primary" disabled={busy} onClick={() => void turn({ action: "handoff" })}>Передать менеджеру</Button>
+            </div>}
+            {!revising && manualHelpSteps.includes(prompt.step) && <div className="controls">
+              <Button kind="text" disabled={busy} onClick={() => void turn({ action: "manual_help" })}>Нужна помощь менеджера</Button>
+            </div>}
+            {prompt.step === "done"
+              ? <div className="controls">
+                {chat.estimateToken && <a className="button primary" href={`/estimate/${chat.estimateToken}`}>Открыть смету</a>}
+                <Button onClick={reset}>Новая заявка</Button>
+              </div>
+              : revising ? <form className="agent-revise" onSubmit={(event) => {
+                event.preventDefault();
+                void turn({ action: "revise", value: revisionText });
+              }}>
+                <label className="label"><span>Обновлённый запрос</span><textarea
+                  required minLength={4} maxLength={2400} value={revisionText}
+                  onChange={(event) => setRevisionText(event.target.value)} disabled={busy} /></label>
+                <div className="controls">
+                  <Button type="submit" kind="primary" disabled={busy}>Пересчитать по новому запросу</Button>
+                  <Button kind="text" disabled={busy} onClick={() => setRevising(false)}>Отмена</Button>
+                </div>
+              </form> : <div className="controls">
+                <Button kind="text" disabled={busy} onClick={() => { setRevisionText(chat.request); setRevising(true); }}>Изменить запрос</Button>
+              </div>}
+          </>}
+        </SmoothRegion>
       </section>
       <aside className="panel pad client-side" aria-label="Условия">
         <h2>Как согласуем заказ</h2>

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, message, type VisitBooking, type VisitView } from "./api";
 import { Alert, Button } from "./components";
+import { UpdateIndicator } from "./motion";
 
 export function businessDay(value: string, timeZone: string) {
   return new Intl.DateTimeFormat("sv-SE", { timeZone, dateStyle: "short" }).format(new Date(value));
@@ -90,35 +91,37 @@ export function VisitPicker({ token }: { token: string }) {
   if (view && !view.enabled) return <p className="notice">Время визита согласует менеджер.</p>;
   if (view?.unsupported) return <p className="notice">Для этого объёма работ бригаду подберёт менеджер.</p>;
 
+  const pending = loading || busy;
   return <section className="visit-panel" aria-label="Запись на выезд">
+    {view && pending && <UpdateIndicator>{busy ? "Бронируем время…" : "Проверяем свободное время в CRM…"}</UpdateIndicator>}
     <h3>Выберите время выезда</h3>
     {!!view?.durationMinutes && <p className="visit-duration">
       Уборка займёт около <strong>{durationLabel(view.durationMinutes)}</strong>. Время в пути учтено в расписании бригады.
     </p>}
     <Alert text={error} />
-    {loading && <p className="muted motion-pending" role="status">Проверяем свободное время в CRM…</p>}
+    {loading && !view && <p className="muted motion-pending" role="status">Проверяем свободное время в CRM…</p>}
     {view?.range && <label className="label visit-date">
       <span>Искать с даты</span>
-      <input type="date" min={view.today} max={view.lastDay} value={from || view.range.from} disabled={loading || busy}
+      <input type="date" min={view.today} max={view.lastDay} value={(loading && from) || view.range.from} disabled={pending}
         onChange={(event) => { if (event.target.value) refresh(event.target.value); }} />
     </label>}
-    {!loading && view?.range && (!days.length
+    {view?.range && (!days.length
       ? <p className="muted">На эти даты нет свободных окон. Попробуйте выбрать другой день.</p>
-      : <form onSubmit={book}>
+      : <form onSubmit={book} aria-busy={pending}>
         <div className="visit-days" role="group" aria-label="Дни со свободным временем">
           {days.map((choice) => <button key={choice} type="button" className={`choice ${choice === day ? "active" : ""}`}
-            aria-pressed={choice === day} disabled={busy} onClick={() => { setDay(choice); setSlotID(""); }}>{calendarDate(choice, true)}</button>)}
+            aria-pressed={choice === day} disabled={pending} onClick={() => { setDay(choice); setSlotID(""); }}>{calendarDate(choice, true)}</button>)}
         </div>
         <fieldset className="visit-slots">
           <legend className="visually-hidden">Свободное время</legend>
           {slots.map((slot) => <label className="visit-slot" key={slot.id}>
-            <input type="radio" name="visit-slot" value={slot.id} checked={slotID === slot.id} disabled={busy}
+            <input type="radio" name="visit-slot" value={slot.id} checked={slotID === slot.id} disabled={pending}
               onChange={() => setSlotID(slot.id)} />
             <span><strong>{visitHours(slot.start, slot.end, timeZone)}</strong> <small>{slot.crew}</small></span>
           </label>)}
         </fieldset>
-        <div className="controls"><Button type="submit" kind="primary" disabled={!slotID || busy}>
-          {busy ? "Записываем…" : "Забронировать выезд"}
+        <div className="controls"><Button type="submit" kind="primary" disabled={!slotID || pending}>
+          Забронировать выезд
         </Button></div>
       </form>)}
     {error && !loading && <Button onClick={() => refresh()}>Обновить время</Button>}

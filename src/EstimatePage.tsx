@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api, leadNumber, message, money, type EstimateView } from "./api";
 import { EstimateLines } from "./Budget";
 import { Alert, Button } from "./components";
+import { SmoothRegion, UpdateIndicator } from "./motion";
 import { VisitPicker } from "./VisitBooking";
 
 function twoWeeksAfter(value: string) {
@@ -42,34 +43,37 @@ export function EstimatePage({ token }: { token: string }) {
   }
 
   return <div className="estimate-page panel pad">
-    <Alert text={error} />
-    {!offer && !error && <p className="empty">Загружаем смету…</p>}
-    {offer && <>
-      <p className="context">Заявка {leadNumber(offer.number)} · версия {offer.revision}</p>
-      <h1>{offer.state === "confirmed" ? "Смета подтверждена" : "Смета на уборку"}</h1>
-      <EstimateLines estimate={offer.estimate} />
-      {offer.budget > 0 && offer.estimate.total > offer.budget &&
-        <p className="notice">Смета выше указанного бюджета на {money(offer.estimate.total - offer.budget)}.</p>}
-      {offer.remaining > 0 && <p className="notice">Отложенные работы · мойка окон, {offer.remaining} шт.</p>}
-      {!!offer.deferredOvens && <p className="notice">Отложенные работы · мытьё духовки, {offer.deferredOvens} шт.</p>}
-      {offer.deferredExtras?.filter((extra) => extra.code !== "oven_inside").map((extra) =>
-        <p className="notice" key={extra.code}>Отложенные работы · {extra.label} · {extra.count} {extra.unit}</p>)}
-      {offer.state === "pending" && <form onSubmit={confirm}>
-        {offer.remaining > 0 && <>
-          <label className="order-check"><input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
-            Напомнить про оставшиеся окна</label>
-          {consent && <label className="label order-date"><span>Дата напоминания</span>
-            <input type="date" min={offer.today} required value={reminder} onChange={(event) => setReminder(event.target.value)} />
-          </label>}
+    {busy && <UpdateIndicator>Подтверждаем смету…</UpdateIndicator>}
+    <SmoothRegion>
+      <Alert text={error} />
+      {!offer && !error && <p className="empty">Загружаем смету…</p>}
+      {offer && <>
+        <p className="context">Заявка {leadNumber(offer.number)} · версия {offer.revision}</p>
+        <h1>{offer.state === "confirmed" ? "Смета подтверждена" : "Смета на уборку"}</h1>
+        <EstimateLines estimate={offer.estimate} />
+        {offer.budget > 0 && offer.estimate.total > offer.budget &&
+          <p className="notice">Смета выше указанного бюджета на {money(offer.estimate.total - offer.budget)}.</p>}
+        {offer.remaining > 0 && <p className="notice">Отложенные работы · мойка окон, {offer.remaining} шт.</p>}
+        {!!offer.deferredOvens && <p className="notice">Отложенные работы · мытьё духовки, {offer.deferredOvens} шт.</p>}
+        {offer.deferredExtras?.filter((extra) => extra.code !== "oven_inside").map((extra) =>
+          <p className="notice" key={extra.code}>Отложенные работы · {extra.label} · {extra.count} {extra.unit}</p>)}
+        {offer.state === "pending" && <form onSubmit={confirm}>
+          {offer.remaining > 0 && <>
+            <label className="order-check"><input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
+              Напомнить про оставшиеся окна</label>
+            {consent && <label className="label order-date"><span>Дата напоминания</span>
+              <input type="date" min={offer.today} required value={reminder} onChange={(event) => setReminder(event.target.value)} />
+            </label>}
+          </>}
+          <p className="muted order-copy">Подтвердите состав и цену.</p>
+          <Button type="submit" kind="primary" disabled={busy}>Подтвердить смету</Button>
+        </form>}
+        {offer.state === "confirmed" && <>
+          {offer.reminder && <p className="notice">Дата напоминания — {offer.reminder.split("-").reverse().join(".")}.</p>}
+          <VisitPicker key={token} token={token} />
         </>}
-        <p className="muted order-copy">Подтвердите состав и цену.</p>
-        <Button type="submit" kind="primary" disabled={busy}>{busy ? "Подтверждаем…" : "Подтвердить смету"}</Button>
-      </form>}
-      {offer.state === "confirmed" && <>
-        {offer.reminder && <p className="notice">Дата напоминания — {offer.reminder.split("-").reverse().join(".")}.</p>}
-        <VisitPicker key={token} token={token} />
+        {offer.state === "expired" && <p className="notice">Эта ссылка больше не принимает подтверждения. Запросите актуальную смету.</p>}
       </>}
-      {offer.state === "expired" && <p className="notice">Эта ссылка больше не принимает подтверждения. Запросите актуальную смету.</p>}
-    </>}
+    </SmoothRegion>
   </div>;
 }

@@ -3,6 +3,7 @@ import { api, ApiError, display, leadNumber, message, money, timestamp, type Lea
 import { Alert, Button, FieldInput, Price, origin } from "./components";
 import { AuditReport, OrderWorkspace, type OrderWorkspaceActions } from "./OrderWorkspace";
 import { ManagerVisit } from "./VisitBooking";
+import { motionAllowed, settle, SmoothRegion, UpdateIndicator } from "./motion";
 
 type Filter = "all" | "ready" | "review" | "approved" | "accepted" | "closed";
 type LeadState = Exclude<Filter, "all" | "approved">;
@@ -16,8 +17,6 @@ const eventLabels: Record<Lead["events"][number]["action"], string> = {
 };
 const deskTabs = { actions: "Действия", estimate: "Смета", sources: "Источники" };
 const linkedLead = new URLSearchParams(location.search).get("lead") ?? "";
-const motionAllowed = () => window.matchMedia("(prefers-reduced-motion: no-preference)").matches;
-const settle = "cubic-bezier(.16, 1, .3, 1)";
 type DeskTab = keyof typeof deskTabs;
 const modeLabels = {
   polza: "Разбор через Polza.ai", rules: "Локальный разбор", manual: "Ручной ввод", fallback: "Локальный разбор при сбое ИИ",
@@ -118,7 +117,8 @@ export function Login({ onLogin }: { onLogin: () => void }) {
       setBusy(false);
     }
   }
-  return <section className="panel pad login">
+  return <section className="panel pad login motion-result">
+    {busy && <UpdateIndicator>Открываем кабинет…</UpdateIndicator>}
     <h1>Кабинет менеджера</h1>
     <p className="muted">Введите пароль, чтобы открыть заявки и настройки услуг.</p>
     <Alert text={error} />
@@ -127,7 +127,7 @@ export function Login({ onLogin }: { onLogin: () => void }) {
         <input type="password" autoComplete="current-password" required value={password}
           onChange={(event) => setPassword(event.target.value)} />
       </label>
-      <div className="controls"><Button kind="primary" type="submit" disabled={busy}>{busy ? "Входим…" : "Войти"}</Button></div>
+      <div className="controls"><Button kind="primary" type="submit" disabled={busy}>Войти</Button></div>
     </form>
   </section>;
 }
@@ -167,10 +167,10 @@ export function Manager({ onLogout }: { onLogout: () => void }) {
     for (const [index, row] of visible.entries()) {
       const before = previous.get(row.dataset.leadId!);
       if (before === undefined) {
-        effects.push(row.animate([{ opacity: .48, translate: "0 6px" }, { opacity: 1, translate: "0 0" }],
-          { duration: 205, delay: Math.min(index, 4) * 25, easing: settle, fill: "backwards" }));
+        effects.push(row.animate([{ opacity: .86, translate: "0 3px" }, { opacity: 1, translate: "0 0" }],
+          { duration: 185, delay: Math.min(index, 3) * 16, easing: settle, fill: "backwards" }));
       } else {
-        const distance = Math.max(-48, Math.min(48, before - row.offsetTop));
+        const distance = Math.max(-22, Math.min(22, before - row.offsetTop));
         if (Math.abs(distance) > 1) {
           effects.push(row.animate([{ translate: `0 ${distance}px` }, { translate: "0 0" }], { duration: 230, easing: settle }));
         }
@@ -260,13 +260,16 @@ export function Manager({ onLogout }: { onLogout: () => void }) {
       <div className="controls">
         <Button onClick={() => setRevision((value) => value + 1)} disabled={paused}>Обновить</Button>
         <Button onClick={() => void checkOrders()} disabled={auditing}>
-          {auditing ? <span className="motion-pending">Проверяем…</span> : "Проверить заказы перед выездом"}
+          Проверить заказы перед выездом
         </Button>
         <a className="button primary" href="/request/cleaning">Открыть диалог клиента</a>
       </div>
     </header>
     <Alert text={error} />
-    {audit && <AuditReport rows={audit} onChoose={(id) => void chooseAudit(id)} />}
+    <SmoothRegion className="journal-audit">
+      {auditing && <UpdateIndicator>Сверяем заказы перед выездом…</UpdateIndicator>}
+      {audit && <AuditReport rows={audit} onChoose={(id) => void chooseAudit(id)} />}
+    </SmoothRegion>
     <div className="manager-grid">
       <section className="panel queue" aria-label="Список заявок">
         <div className="queue-head">
@@ -348,26 +351,8 @@ function LeadDetail({ lead, onUpdate, onEdit, onLogout, onReload }: {
   const [clipboard, setClipboard] = useState("");
   const [deskTab, setDeskTab] = useState<DeskTab>("actions");
   const orderActions = useRef<OrderWorkspaceActions>(null);
-  const deskBody = useRef<HTMLDivElement>(null);
-  const previousDeskHeight = useRef<number>(null);
-
-  useLayoutEffect(() => {
-    const body = deskBody.current;
-    const from = previousDeskHeight.current;
-    previousDeskHeight.current = null;
-    if (!body || from === null || !motionAllowed()) return;
-    const to = body.offsetHeight;
-    if (Math.abs(from - to) < 2) return;
-    const effect = body.animate([
-      { height: `${from}px`, overflow: "clip" },
-      { height: `${to}px`, overflow: "clip" },
-    ], { duration: 255, easing: settle });
-    return () => effect.cancel();
-  }, [deskTab]);
-
   function chooseDeskTab(tab: DeskTab) {
     if (tab === deskTab) return;
-    if (motionAllowed() && deskBody.current) previousDeskHeight.current = deskBody.current.getBoundingClientRect().height;
     if (editing) changeEditing(false);
     setDeskTab(tab);
   }
@@ -551,7 +536,7 @@ function LeadDetail({ lead, onUpdate, onEdit, onLogout, onReload }: {
         </button>)}
       </div>
       <Alert text={error} />
-      <div className="desk-tab-body" ref={deskBody}>
+      <SmoothRegion className="desk-tab-body">
         <div className="desk-tab-pane" key={deskTab}>
           {deskTab === "actions" && <>
             <div className={`desk-card ${audit?.status === "mismatch" || !lead.summary.ready ? "needs-review" : "is-action"}`}>
@@ -615,7 +600,7 @@ function LeadDetail({ lead, onUpdate, onEdit, onLogout, onReload }: {
             <a className="desk-link" href="#lead-history">Перейти к истории</a>
           </div>}
         </div>
-      </div>
+      </SmoothRegion>
       {clipboard && <label className="label copy-box"><span>Текст для копирования</span>
         <textarea readOnly value={clipboard} onFocus={(event) => event.target.select()} /></label>}
       {notice && <p className="notice positive manager-reveal" role="status">{notice}</p>}

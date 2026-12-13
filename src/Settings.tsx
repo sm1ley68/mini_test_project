@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { api, ApiError, message, type Service } from "./api";
 import { defaultWindowRate } from "./Budget";
 import { Alert, Button } from "./components";
+import { SmoothRegion } from "./motion";
 
 export function Settings({
   services, onSave, onLogout, onReload,
@@ -18,8 +19,10 @@ export function Settings({
           aria-pressed={item.id === selected} onClick={() => setSelected(item.id)}>{item.id === "cleaning" ? "Клининг" : "Ремонт техники"}</button>)}
       </div>
     </header>
-    {service && <ServiceForm key={service.id + ":" + service.version} service={service}
-      onSave={onSave} onLogout={onLogout} onReload={onReload} />}
+    <SmoothRegion>
+      {service && <ServiceForm key={service.id + ":" + service.version} service={service}
+        onSave={onSave} onLogout={onLogout} onReload={onReload} />}
+    </SmoothRegion>
   </>;
 }
 
@@ -63,7 +66,7 @@ function ServiceForm({ service, onSave, onLogout, onReload }: {
     }
   }
 
-  return <div className="client-grid">
+  return <div className="client-grid motion-result">
     <section className="panel pad"><h2>Параметры и прайс</h2><Alert text={error} />
       <form onSubmit={save}>
         <label className="label"><span>Название услуги</span>
