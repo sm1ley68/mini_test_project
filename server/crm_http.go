@@ -47,6 +47,11 @@ func workFor(estimate Estimate) visitWork {
 	if estimate.Oven != nil {
 		work.OvenMinutes = estimate.Oven.Count * estimate.Oven.Minutes
 	}
+	for _, line := range estimate.Extras {
+		if line.Code != "" && line.Code != ovenCode {
+			work.ExtraMinutes += line.Count * line.Minutes
+		}
+	}
 	return work
 }
 

@@ -18,10 +18,11 @@ const (
 )
 
 type visitWork struct {
-	Kind        string `json:"kind"`
-	Area        string `json:"area"`
-	Windows     int    `json:"windows"`
-	OvenMinutes int    `json:"ovenMinutes,omitempty"`
+	Kind         string `json:"kind"`
+	Area         string `json:"area"`
+	Windows      int    `json:"windows"`
+	OvenMinutes  int    `json:"ovenMinutes,omitempty"`
+	ExtraMinutes int    `json:"extraMinutes,omitempty"`
 }
 
 type visitRange struct {

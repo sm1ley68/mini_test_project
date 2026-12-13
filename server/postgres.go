@@ -155,7 +155,7 @@ func readLead(row rowScanner) (Lead, error) {
 	lead.Summary = summarize(lead.Service, lead.Fields)
 	lead.OrderCheck, lead.OrderPlan = nil, nil
 	if lead.Order != nil {
-		plan := planBudget(lead.Service, lead.Fields, lead.Order.Intent, lead.Order.Oven)
+		plan := planBudget(lead.Service, lead.Fields, lead.Order.Intent, extraLines(lead.Order.Extras, lead.Order.Oven)...)
 		lead.OrderPlan = &plan
 		check := lead.Order.audit()
 		lead.OrderCheck = &check
@@ -271,6 +271,18 @@ func (s *Store) updateAgentChat(ctx context.Context, chat *agentChat, lead *Lead
 			snapshot := handoffSnapshot{Draft: chat.Draft, Cause: *cause, WindowResolved: chat.WindowResolved}
 			if err := insertHandoff(ctx, tx, lead.ID, version, snapshot, false); err != nil {
 				return err
+			}
+			rules := chat.Draft.rulesForWork()
+			for _, work := range chat.Draft.extraWorks() {
+				if _, exists := rules[work.Code]; exists || !editableWorkCode(work.Code) ||
+					(cause.Code == work.Code && cause.Category == "missing_rate") {
+					continue
+				}
+				_, decision := evaluateExtra(work, PricingRule{}, false)
+				snapshot.Cause = *decision.Cause
+				if err := insertHandoff(ctx, tx, lead.ID, version, snapshot, false); err != nil {
+					return err
+				}
 			}
 		}
 	}

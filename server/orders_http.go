@@ -45,16 +45,17 @@ func (a *App) budget(w http.ResponseWriter, r *http.Request) {
 }
 
 type estimateView struct {
-	Number        int64     `json:"number"`
-	Revision      int       `json:"revision"`
-	Estimate      Estimate  `json:"estimate"`
-	Remaining     int       `json:"remaining"`
-	Budget        int64     `json:"budget"`
-	Today         string    `json:"today"`
-	Expires       time.Time `json:"expires"`
-	State         string    `json:"state"`
-	Reminder      string    `json:"reminder,omitempty"`
-	DeferredOvens int       `json:"deferredOvens,omitempty"`
+	Number         int64        `json:"number"`
+	Revision       int          `json:"revision"`
+	Estimate       Estimate     `json:"estimate"`
+	Remaining      int          `json:"remaining"`
+	Budget         int64        `json:"budget"`
+	Today          string       `json:"today"`
+	Expires        time.Time    `json:"expires"`
+	State          string       `json:"state"`
+	Reminder       string       `json:"reminder,omitempty"`
+	DeferredOvens  int          `json:"deferredOvens,omitempty"`
+	DeferredExtras []*ExtraLine `json:"deferredExtras,omitempty"`
 }
 
 func publicEstimate(lead Lead, today string, now time.Time) estimateView {
@@ -63,6 +64,7 @@ func publicEstimate(lead Lead, today string, now time.Time) estimateView {
 		Remaining: offer.Requested - offer.Estimate.Windows - order.bookedWindows(),
 		Budget:    offer.Budget, Today: today, Expires: offer.Created.Add(7 * 24 * time.Hour), State: "pending"}
 	view.DeferredOvens = offer.RequestedOven.count() - offer.Estimate.Oven.count()
+	view.DeferredExtras = deferredExtras(offer.RequestedExtras, offer.Estimate.Extras)
 	if !order.offerPending() {
 		view.State = "confirmed"
 		if order.Deferred != nil {
@@ -193,15 +195,15 @@ func (a *App) managerBudget(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	var oven *OvenLine
+	var lines []*ExtraLine
 	if lead.Order != nil {
-		oven = lead.Order.Oven
+		lines = extraLines(lead.Order.Extras, lead.Order.Oven)
 	}
-	if lead.Oven != nil && oven == nil {
-		problem(w, http.StatusUnprocessableEntity, "Для духовки в этой заявке нужна отдельная оценка. Автоматическая смета не учитывает эту работу.")
+	if (lead.Oven != nil || len(lead.Extras) > 0) && len(lines) == 0 {
+		problem(w, http.StatusUnprocessableEntity, "Допработы в этой заявке требуют отдельной оценки.")
 		return
 	}
-	respond(w, http.StatusOK, planBudget(lead.Service, lead.Fields, intent, oven))
+	respond(w, http.StatusOK, planBudget(lead.Service, lead.Fields, intent, lines...))
 }
 
 func (a *App) changeOrder(w http.ResponseWriter, r *http.Request) {
@@ -258,10 +260,11 @@ func applyOrderAction(lead *Lead, input orderAction, rate int64, today string, n
 		if err := input.Intent.validate(); err != nil {
 			return err
 		}
-		if lead.Oven != nil && order.Oven == nil {
-			return errors.New("Для духовки в этой заявке нужна отдельная оценка.")
+		extras := extraLines(order.Extras, order.Oven)
+		if (lead.Oven != nil || len(lead.Extras) > 0) && len(extras) == 0 {
+			return errors.New("Допработы в этой заявке требуют отдельной оценки.")
 		}
-		estimate := chosenEstimate(planBudget(lead.Service, lead.Fields, *input.Intent, order.Oven), input.Choice)
+		estimate := chosenEstimate(planBudget(lead.Service, lead.Fields, *input.Intent, extras...), input.Choice)
 		if estimate == nil {
 			return errors.New("Для этого варианта пока нельзя составить смету. Проверьте площадь, вид уборки и бюджет.")
 		}
@@ -275,6 +278,7 @@ func applyOrderAction(lead *Lead, input orderAction, rate int64, today string, n
 		order.Intent, order.Selection = *input.Intent, input.Choice
 		order.Offer = createOffer(revision, *estimate, *input.Intent, now)
 		order.Offer.RequestedOven = order.Oven
+		order.Offer.RequestedExtras = order.Extras
 	case "record_assignment":
 		if input.Assignment == nil {
 			return errors.New("Заполните задание.")

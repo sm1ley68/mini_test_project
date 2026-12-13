@@ -345,7 +345,7 @@ function LeadDetail({ lead, onUpdate, onEdit, onLogout, onReload }: {
   async function copy(questions: boolean) {
     const approved = lead.order?.confirmations.at(-1);
     const price = approved ? "Подтверждённая смета " + money(approved.estimate.total)
-      : lead.summary.quote && !lead.oven ? "Предварительно " + money(lead.summary.quote.total) : "Цена требует подтверждения.";
+      : lead.summary.quote && !lead.oven && !lead.extras?.length ? "Предварительно " + money(lead.summary.quote.total) : "Цена требует подтверждения.";
     const text = questions
       ? [`Здравствуйте! Пишу по заявке ${leadNumber(lead.number)}. Подскажите, пожалуйста:`,
         ...missingLabels(lead).map((label) => "• " + label)].join("\n")
@@ -420,7 +420,8 @@ function LeadDetail({ lead, onUpdate, onEdit, onLogout, onReload }: {
     actionText = plan?.full && plan.overBy && !plan.fit && intent
       ? `Полный состав стоит ${money(plan.full.total)} при бюджете ${money(intent.budget)}. Согласуйте цену или объём.`
       : lead.managerReason;
-    if (lead.service.id === "cleaning" && lead.summary.quote && (!lead.oven || lead.order?.oven)) {
+    if (lead.service.id === "cleaning" && lead.summary.quote
+      && ((!lead.oven && !lead.extras?.length) || lead.order?.extras?.length || lead.order?.oven)) {
       primary = { label: "Открыть расчёт", run: () => orderActions.current?.prepareEstimate() };
     }
   } else if (lead.service.id === "cleaning" && !offer && lead.summary.quote) {
@@ -455,14 +456,19 @@ function LeadDetail({ lead, onUpdate, onEdit, onLogout, onReload }: {
               </td>
             </tr>;
           })}
-          {lead.oven && <tr><th scope="row">Мытьё духовки изнутри</th><td>
+          {!lead.extras?.length && lead.oven && <tr><th scope="row">Мытьё духовки изнутри</th><td>
             {lead.oven.kind === "household" ? "Бытовая" : lead.oven.kind === "industrial" ? "Промышленная" : "Тип не указан"}
             {lead.oven.count ? ` · ${lead.oven.count} шт.` : " · Количество не указано"}
             <small>Из запроса «{lead.oven.evidence}»</small>
           </td></tr>}
+          {lead.extras?.map((extra) => <tr key={extra.code}><th scope="row">{extra.label}</th><td>
+            {extra.variant === "household" ? "Бытовая" : extra.variant === "industrial" ? "Промышленная" : extra.variant || "Вариант не указан"}
+            {extra.count ? ` · ${extra.count}` : " · Количество не указано"}
+            <small>Из запроса «{extra.evidence}»</small>
+          </td></tr>)}
         </tbody></table>
       </div>
-      {!lead.order && !lead.oven && <Price service={lead.service} quote={lead.summary.quote} />}
+      {!lead.order && !lead.oven && !lead.extras?.length && <Price service={lead.service} quote={lead.summary.quote} />}
       <details className="source" id="lead-history"><summary>История заявки</summary>
         <ol className="history">{lead.events.map((event, index) =>
           <li key={index}><span>{eventLabels[event.action]}</span><time dateTime={event.at}>{timestamp(event.at)}</time></li>)}</ol>

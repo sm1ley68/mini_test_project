@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"strconv"
 	"strings"
@@ -19,15 +20,16 @@ type OrderIntent struct {
 }
 
 type Estimate struct {
-	Kind          string    `json:"kind"`
-	Service       string    `json:"service"`
-	Area          string    `json:"area"`
-	Base          int64     `json:"base"`
-	Windows       int       `json:"windows"`
-	Rate          int64     `json:"rate"`
-	Total         int64     `json:"total"`
-	Oven          *OvenLine `json:"oven,omitempty"`
-	TariffVersion int       `json:"tariffVersion,omitempty"`
+	Kind          string       `json:"kind"`
+	Service       string       `json:"service"`
+	Area          string       `json:"area"`
+	Base          int64        `json:"base"`
+	Windows       int          `json:"windows"`
+	Rate          int64        `json:"rate"`
+	Total         int64        `json:"total"`
+	Oven          *OvenLine    `json:"oven,omitempty"`
+	Extras        []*ExtraLine `json:"extras,omitempty"`
+	TariffVersion int          `json:"tariffVersion,omitempty"`
 }
 
 type BudgetPlan struct {
@@ -37,14 +39,15 @@ type BudgetPlan struct {
 }
 
 type Offer struct {
-	Token         string    `json:"token"`
-	Revision      int       `json:"revision"`
-	Estimate      Estimate  `json:"estimate"`
-	Requested     int       `json:"requested"`
-	Budget        int64     `json:"budget"`
-	Created       time.Time `json:"created"`
-	Automatic     bool      `json:"automatic,omitempty"`
-	RequestedOven *OvenLine `json:"requestedOven,omitempty"`
+	Token           string       `json:"token"`
+	Revision        int          `json:"revision"`
+	Estimate        Estimate     `json:"estimate"`
+	Requested       int          `json:"requested"`
+	Budget          int64        `json:"budget"`
+	Created         time.Time    `json:"created"`
+	Automatic       bool         `json:"automatic,omitempty"`
+	RequestedOven   *OvenLine    `json:"requestedOven,omitempty"`
+	RequestedExtras []*ExtraLine `json:"requestedExtras,omitempty"`
 }
 
 type Confirmation struct {
@@ -54,21 +57,23 @@ type Confirmation struct {
 }
 
 type Assignment struct {
-	Revision int       `json:"revision"`
-	Kind     string    `json:"kind"`
-	Area     string    `json:"area"`
-	Windows  int       `json:"windows"`
-	Ovens    int       `json:"ovens,omitempty"`
-	Total    int64     `json:"total"`
-	Invoice  *int64    `json:"invoice"`
-	At       time.Time `json:"at"`
+	Revision    int            `json:"revision"`
+	Kind        string         `json:"kind"`
+	Area        string         `json:"area"`
+	Windows     int            `json:"windows"`
+	Ovens       int            `json:"ovens,omitempty"`
+	ExtraCounts map[string]int `json:"extraCounts,omitempty"`
+	Total       int64          `json:"total"`
+	Invoice     *int64         `json:"invoice"`
+	At          time.Time      `json:"at"`
 }
 
 type DeferredWork struct {
-	Windows  int       `json:"windows"`
-	Reminder string    `json:"reminder,omitempty"`
-	Booked   string    `json:"booked,omitempty"`
-	Oven     *OvenLine `json:"oven,omitempty"`
+	Windows  int          `json:"windows"`
+	Reminder string       `json:"reminder,omitempty"`
+	Booked   string       `json:"booked,omitempty"`
+	Oven     *OvenLine    `json:"oven,omitempty"`
+	Extras   []*ExtraLine `json:"extras,omitempty"`
 }
 
 type RepeatBooking struct {
@@ -87,6 +92,7 @@ type Order struct {
 	Deferred      *DeferredWork   `json:"deferred,omitempty"`
 	Bookings      []RepeatBooking `json:"bookings,omitempty"`
 	Oven          *OvenLine       `json:"oven,omitempty"`
+	Extras        []*ExtraLine    `json:"extras,omitempty"`
 }
 
 type OrderAudit struct {
@@ -115,42 +121,77 @@ func (intent OrderIntent) validate() error {
 	return nil
 }
 
-func planBudget(service Service, fields Fields, intent OrderIntent, extras ...*OvenLine) BudgetPlan {
+func findExtra(lines []*ExtraLine, code string) *ExtraLine {
+	for _, line := range lines {
+		if line != nil && (line.Code == code || (line.Code == "" && code == ovenCode)) {
+			return line
+		}
+	}
+	return nil
+}
+
+func extraLines(lines []*ExtraLine, legacy *OvenLine) []*ExtraLine {
+	if len(lines) == 0 && legacy != nil {
+		return []*ExtraLine{legacy}
+	}
+	return lines
+}
+
+func deferredExtras(full, included []*ExtraLine) []*ExtraLine {
+	var deferred []*ExtraLine
+	for _, line := range full {
+		if findExtra(included, line.Code) == nil {
+			deferred = append(deferred, line)
+		}
+	}
+	return deferred
+}
+
+func planBudget(service Service, fields Fields, intent OrderIntent, extras ...*ExtraLine) BudgetPlan {
 	quote := summarize(service, fields).Quote
 	if service.ID != "cleaning" || quote == nil {
 		return BudgetPlan{}
 	}
 	rate := windowRate(service)
-	var oven *OvenLine
-	if len(extras) > 0 {
-		oven = extras[0]
+	var fullExtras, requiredExtras, optionalExtras []*ExtraLine
+	for _, extra := range extras {
+		if extra == nil {
+			continue
+		}
+		fullExtras = append(fullExtras, extra)
+		if extra.Optional {
+			optionalExtras = append(optionalExtras, extra)
+		} else {
+			requiredExtras = append(requiredExtras, extra)
+		}
 	}
-	line := func(windows int, included *OvenLine) *Estimate {
+	line := func(windows int, included []*ExtraLine) *Estimate {
 		total := quote.Total + int64(windows)*rate
-		if included != nil {
-			total += int64(included.Count) * included.Rate
+		for _, extra := range included {
+			total += int64(extra.Count) * extra.Rate
 		}
-		return &Estimate{
-			Kind: fields["kind"].Value, Service: fieldsLabel(service, fields["kind"].Value), Area: quote.Area,
-			Base: quote.Total, Windows: windows, Rate: rate, Total: total, Oven: included, TariffVersion: service.Version,
-		}
+		return &Estimate{Kind: fields["kind"].Value, Service: fieldsLabel(service, fields["kind"].Value), Area: quote.Area, Base: quote.Total,
+			Windows: windows, Rate: rate, Total: total, Oven: findExtra(included, ovenCode), Extras: included, TariffVersion: service.Version}
 	}
-	full := line(intent.Windows, oven)
+	full := line(intent.Windows, fullExtras)
 	plan := BudgetPlan{Full: full}
 	if intent.Budget == 0 || full.Total <= intent.Budget {
 		return plan
 	}
 	plan.OverBy = full.Total - intent.Budget
-	included := oven
-	if oven != nil && oven.Optional && intent.Budget < line(intent.RequiredWindows, oven).Total {
-		included = nil
-	}
-	minimum := line(intent.RequiredWindows, included).Total
+	minimum := line(intent.RequiredWindows, requiredExtras).Total
 	if intent.Budget < minimum {
 		return plan
 	}
+	for _, extra := range optionalExtras {
+		price := int64(extra.Count) * extra.Rate
+		if minimum+price <= intent.Budget {
+			requiredExtras = append(requiredExtras, extra)
+			minimum += price
+		}
+	}
 	count := min(intent.Windows, intent.RequiredWindows+int((intent.Budget-minimum)/rate))
-	plan.Fit = line(count, included)
+	plan.Fit = line(count, requiredExtras)
 	return plan
 }
 
@@ -237,6 +278,9 @@ func (order *Order) audit() OrderAudit {
 		result.Notes = append(result.Notes, "Количество окон в задании отличается от сметы.")
 	}
 	result.OvenDelta = a.Ovens - e.Oven.count()
+	if !maps.Equal(a.ExtraCounts, pricedCounts(e.Extras)) {
+		result.Notes = append(result.Notes, "Объём допработ в задании отличается от сметы.")
+	}
 	if result.OvenDelta != 0 {
 		result.Notes = append(result.Notes, "Количество духовок в задании отличается от сметы.")
 	}
@@ -258,10 +302,20 @@ func (order *Order) audit() OrderAudit {
 	return result
 }
 
+func pricedCounts(lines []*ExtraLine) map[string]int {
+	counts := make(map[string]int)
+	for _, line := range lines {
+		if line.Code != "" && line.Code != ovenCode {
+			counts[line.Code] = line.Count
+		}
+	}
+	return counts
+}
+
 func assignmentFrom(c *Confirmation, invoice *int64, now time.Time) *Assignment {
 	return &Assignment{
 		Revision: c.Revision, Kind: c.Estimate.Kind, Area: c.Estimate.Area,
-		Windows: c.Estimate.Windows, Ovens: c.Estimate.Oven.count(), Total: c.Estimate.Total, Invoice: invoice, At: now,
+		Windows: c.Estimate.Windows, Ovens: c.Estimate.Oven.count(), ExtraCounts: pricedCounts(c.Estimate.Extras), Total: c.Estimate.Total, Invoice: invoice, At: now,
 	}
 }
 
@@ -296,8 +350,9 @@ func (order *Order) confirm(reminder, today string, now time.Time) error {
 	if offer.Estimate.Oven == nil {
 		deferredOven = offer.RequestedOven
 	}
-	if deferred > 0 || deferredOven != nil {
-		order.Deferred = &DeferredWork{Windows: deferred, Reminder: reminder, Oven: deferredOven}
+	extraDeferred := deferredExtras(offer.RequestedExtras, offer.Estimate.Extras)
+	if deferred > 0 || deferredOven != nil || len(extraDeferred) > 0 {
+		order.Deferred = &DeferredWork{Windows: deferred, Reminder: reminder, Oven: deferredOven, Extras: extraDeferred}
 	}
 	return nil
 }
@@ -378,8 +433,16 @@ func countWord(text string) int {
 }
 
 func (a *Assignment) validate(service Service) error {
+	for code, count := range a.ExtraCounts {
+		if !workCodePattern.MatchString(code) || count < 0 || count > 100 {
+			return errors.New("Проверьте объём допработ в задании.")
+		}
+		if count == 0 {
+			delete(a.ExtraCounts, code)
+		}
+	}
 	area, validArea := normalize(Field{Kind: "number"}, a.Area, "")
-	if a.Windows < 0 || a.Windows > 30 || a.Ovens < 0 || a.Ovens > 10 || a.Total < 0 || a.Total > maxOrderMoney ||
+	if a.Windows < 0 || a.Windows > 30 || a.Ovens < 0 || a.Ovens > 100 || a.Total < 0 || a.Total > maxOrderMoney ||
 		(a.Invoice != nil && (*a.Invoice < 0 || *a.Invoice > maxOrderMoney)) ||
 		!validArea || area == "" || fieldsLabel(service, a.Kind) == "" {
 		return fmt.Errorf("Проверьте вид уборки, площадь, количество окон и суммы.")

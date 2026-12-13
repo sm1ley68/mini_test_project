@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, ApiError, leadNumber, message, money, type Estimate, type Service } from "./api";
+import { api, ApiError, leadNumber, message, money, type Estimate, type ExtraLine, type Service } from "./api";
 import { EstimateLines } from "./Budget";
 import { Alert, Button } from "./components";
 import { VisitPicker } from "./VisitBooking";
 
 type Step = "kind" | "area" | "window_count" | "window_choice" | "oven_type" | "oven_count" | "oven_choice"
+  | "extra_variant" | "extra_count" | "extra_choice"
   | "date" | "address" | "device" | "model" | "symptom" | "contact" | "confirm" | "handoff" | "done";
 
 type Chat = {
@@ -19,6 +20,7 @@ type Chat = {
     estimate?: Estimate;
     remaining?: number;
     deferredOvens?: number;
+    deferredExtras?: ExtraLine[];
     fullTotal?: number;
     reviewReason?: string;
   };
@@ -40,9 +42,9 @@ const storageKey = "vhodjashie:active-chat";
 const cleaningExample = "Здравствуйте! Ремонт на днях закончили, в квартире везде строительная пыль. Нужно убрать 70 квадратов и помыть окна. Можно уложиться в 15 тысяч?";
 const inputLabels: Partial<Record<Step, string>> = {
   area: "Площадь, м²", window_count: "Количество окон", date: "Желаемая дата визита", address: "Адрес уборки",
-  model: "Марка и модель", symptom: "Что случилось с устройством", oven_count: "Количество духовок",
+  model: "Марка и модель", symptom: "Что случилось с устройством", oven_count: "Количество духовок", extra_count: "Количество",
 };
-const manualHelpSteps: Step[] = ["kind", "area", "date", "address", "window_count", "oven_type", "oven_count"];
+const manualHelpSteps: Step[] = ["kind", "area", "date", "address", "window_count", "oven_type", "oven_count", "extra_variant", "extra_count"];
 
 function savedChat(service: string, id?: string) {
   const key = `${storageKey}:${service}`;
@@ -139,6 +141,7 @@ export function AgentIntake({ service }: { service: Service }) {
 
   const prompt = chat?.prompt;
   const inputLabel = prompt && inputLabels[prompt.step];
+  const quantityStep = prompt && (prompt.step === "extra_count" || prompt.step === "oven_count");
 
   return <>
     <header className="page-head agent-page-head">
@@ -181,6 +184,8 @@ export function AgentIntake({ service }: { service: Service }) {
                 <EstimateLines estimate={prompt.estimate} />
                 {!!prompt.remaining && <p>{prompt.step === "done" ? "Отложенные окна" : "Отложим окна"} · {prompt.remaining} шт.</p>}
                 {!!prompt.deferredOvens && <p>Отложим мытьё духовки · {prompt.deferredOvens} шт.</p>}
+                {prompt.deferredExtras?.filter((extra) => extra.code !== "oven_inside").map((extra) =>
+                  <p key={extra.code}>Отложим · {extra.label} · {extra.count} {extra.unit}</p>)}
               </div>}
               {chat.number && <p>Заявка {leadNumber(chat.number)}</p>}
             </div>
@@ -198,10 +203,10 @@ export function AgentIntake({ service }: { service: Service }) {
               <span>{inputLabel}</span>
               <input
                 required value={value} onChange={(event) => setValue(event.target.value)}
-                type={prompt.step === "date" ? "date" : ["area", "window_count", "oven_count"].includes(prompt.step) ? "number" : "text"}
+                type={prompt.step === "date" ? "date" : quantityStep || prompt.step === "area" || prompt.step === "window_count" ? "number" : "text"}
                 step={prompt.step === "area" ? "0.01" : "1"}
-                min={prompt.step === "date" ? chat.today : prompt.step === "area" || prompt.step === "oven_count" ? "1" : "0"}
-                max={prompt.step === "area" ? "1000" : ["window_count", "oven_count"].includes(prompt.step) ? "30" : undefined}
+                min={prompt.step === "date" ? chat.today : prompt.step === "area" || quantityStep ? "1" : "0"}
+                max={prompt.step === "area" ? "1000" : quantityStep ? "100" : prompt.step === "window_count" ? "30" : undefined}
                 maxLength={200} disabled={busy}
               />
             </label>

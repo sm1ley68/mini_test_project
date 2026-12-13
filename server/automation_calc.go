@@ -9,11 +9,27 @@ import (
 const ovenCode = "oven_inside"
 const ovenLabel = "Мытьё духовки изнутри"
 
-type OvenRule struct {
-	Version     int64  `json:"version"`
-	Rate        int64  `json:"rate"`
-	Minutes     int    `json:"minutes"`
-	UnknownType string `json:"unknownType"`
+type PricingRule struct {
+	Version       int64    `json:"version"`
+	Code          string   `json:"code"`
+	Label         string   `json:"label"`
+	Aliases       []string `json:"aliases,omitempty"`
+	Basis         string   `json:"basis"`
+	Unit          string   `json:"unit"`
+	Rate          int64    `json:"rate"`
+	Minutes       int      `json:"minutes"`
+	Variant       string   `json:"variant,omitempty"`
+	UnknownType   string   `json:"unknownType"`
+	UnknownCount  string   `json:"unknownCount"`
+	MaxCount      int      `json:"maxCount"`
+	AllowDeferral bool     `json:"allowDeferral"`
+}
+
+type OvenRule = PricingRule
+
+func legacyOvenRule(version, rate int64, minutes int, unknown string) PricingRule {
+	return PricingRule{Version: version, Code: ovenCode, Label: ovenLabel, Rate: rate, Minutes: minutes, Basis: "unit", Unit: "шт.",
+		Variant: "household", UnknownType: unknown, UnknownCount: "ask", MaxCount: 10, AllowDeferral: true}
 }
 
 type OvenWork struct {
@@ -23,15 +39,19 @@ type OvenWork struct {
 	Deferral string `json:"deferral,omitempty"`
 }
 
-type OvenLine struct {
-	Count    int   `json:"count"`
-	Rate     int64 `json:"rate"`
-	Minutes  int   `json:"minutes"`
-	Version  int64 `json:"version"`
-	Optional bool  `json:"optional,omitempty"`
+type ExtraLine struct {
+	Code     string `json:"code,omitempty"`
+	Label    string `json:"label,omitempty"`
+	Unit     string `json:"unit,omitempty"`
+	Count    int    `json:"count"`
+	Rate     int64  `json:"rate"`
+	Minutes  int    `json:"minutes"`
+	Version  int64  `json:"version"`
+	Optional bool   `json:"optional,omitempty"`
 }
+type OvenLine = ExtraLine
 
-func (line *OvenLine) count() int {
+func (line *ExtraLine) count() int {
 	if line == nil {
 		return 0
 	}
@@ -80,6 +100,8 @@ type handoffCause struct {
 	Category string `json:"category"`
 	Code     string `json:"code"`
 	Reason   string `json:"reason"`
+	Label    string `json:"label,omitempty"`
+	Evidence string `json:"evidence,omitempty"`
 }
 
 type cleaningDecision struct {
@@ -90,34 +112,103 @@ type cleaningDecision struct {
 	Estimate *Estimate
 	Suggest  int
 	Oven     *OvenLine
+	Extras   []*ExtraLine
+	WorkCode string
 }
 
 func decisionHandoff(category, code, reason string) cleaningDecision {
 	return cleaningDecision{Step: "handoff", Text: reason, Cause: &handoffCause{Category: category, Code: code, Reason: reason}}
 }
 
+func (draft Analysis) extraWorks() []ExtraWork {
+	if len(draft.Extras) > 0 || draft.Oven == nil {
+		return draft.Extras
+	}
+	o := draft.Oven
+	return []ExtraWork{{Code: ovenCode, Label: ovenLabel, Count: o.Count, Variant: o.Kind, Evidence: o.Evidence, Deferral: o.Deferral}}
+}
+
+func (draft Analysis) rulesForWork() map[string]PricingRule {
+	if draft.WorkRules != nil {
+		return draft.WorkRules
+	}
+	if rule := draft.OvenRule; rule != nil {
+		return map[string]PricingRule{ovenCode: legacyOvenRule(rule.Version, rule.Rate, rule.Minutes, rule.UnknownType)}
+	}
+	return nil
+}
+
+func evaluateExtra(work ExtraWork, rule PricingRule, known bool) (*ExtraLine, *cleaningDecision) {
+	stop := func(category, code, reason string) (*ExtraLine, *cleaningDecision) {
+		decision := decisionHandoff(category, code, reason)
+		decision.Cause.Label, decision.Cause.Evidence = work.Label, work.Evidence
+		return nil, &decision
+	}
+	question := func(step, text string) (*ExtraLine, *cleaningDecision) {
+		return nil, &cleaningDecision{Step: step, Text: text, WorkCode: work.Code}
+	}
+	if !known {
+		if work.Code == "ambiguous_work" {
+			return stop("manager_decision", work.Code, "Несколько правил подходят под одну фразу. Менеджеру нужно уточнить состав.")
+		}
+		return stop("missing_rate", work.Code, fmt.Sprintf("В прайсе нет ставки для «%s». Менеджеру нужно оценить эту работу.", work.Label))
+	}
+	if work.Code != ovenCode && !workMatchesRule(work, rule) {
+		return stop("manager_decision", work.Code, fmt.Sprintf("Запрос на «%s» нужно сверить с условиями действующего правила.", rule.Label))
+	}
+	if rule.Variant != "" && work.Variant != rule.Variant {
+		if work.Variant != "" {
+			if work.Code == ovenCode && work.Variant == "industrial" {
+				return stop("manager_decision", "oven_industrial", "Мойка промышленной духовки требует отдельной оценки менеджера.")
+			}
+			return stop("manager_decision", work.Code, fmt.Sprintf("Вариант работы «%s» требует оценки менеджера.", rule.Label))
+		}
+		if rule.UnknownType == "manager" {
+			return stop("missing_data", work.Code, fmt.Sprintf("Менеджеру нужно уточнить вариант работы «%s».", rule.Label))
+		}
+		if work.Code == ovenCode && rule.Variant == "household" {
+			return question("oven_type", "Духовка бытовая или промышленная?")
+		}
+		return question("extra_variant", fmt.Sprintf("Для работы «%s» подходит вариант «%s»?", rule.Label, rule.Variant))
+	}
+	count := work.Count
+	if rule.Basis == "fixed" {
+		count = 1
+	}
+	if count == 0 {
+		if rule.UnknownCount == "manager" {
+			return stop("missing_data", work.Code, fmt.Sprintf("Менеджеру нужно уточнить объём работы «%s».", rule.Label))
+		}
+		if work.Code == ovenCode && rule.Unit == "шт." {
+			return question("oven_count", "Сколько духовок нужно помыть изнутри?")
+		}
+		return question("extra_count", fmt.Sprintf("Укажите количество для работы «%s» в единицах «%s».", rule.Label, rule.Unit))
+	}
+	if count > rule.MaxCount {
+		return stop("manager_decision", work.Code, fmt.Sprintf("Объём работы «%s» превышает лимит автоматического расчёта.", rule.Label))
+	}
+	return &ExtraLine{Code: work.Code, Label: rule.Label, Unit: rule.Unit, Count: count, Rate: rule.Rate,
+		Minutes: rule.Minutes, Version: rule.Version, Optional: rule.AllowDeferral && work.Deferral == "yes"}, nil
+}
+
 func evaluateCleaning(draft Analysis, windowResolved bool) cleaningDecision {
 	if draft.Unpriced != "" {
-		return decisionHandoff("missing_rate", "other_work", fmt.Sprintf("Менеджеру нужно оценить работу вне прайса «%s».", draft.Unpriced))
+		return decisionHandoff("manager_decision", "other_work", fmt.Sprintf("Менеджеру нужно оценить работу вне прайса «%s».", draft.Unpriced))
 	}
-	var oven *OvenLine
-	if draft.Oven != nil {
-		work, rule := draft.Oven, draft.OvenRule
-		switch {
-		case rule == nil:
-			return decisionHandoff("missing_rate", ovenCode, "В прайсе нет ставки на мытьё духовки изнутри. Менеджеру нужно оценить эту работу.")
-		case work.Kind == "industrial":
-			return decisionHandoff("manager_decision", "oven_industrial", "Мойка промышленной духовки требует отдельной оценки менеджера.")
-		case work.Kind == "" && rule.UnknownType == "manager":
-			return decisionHandoff("missing_data", "oven_type", "Менеджеру нужно уточнить тип духовки.")
-		case work.Kind == "":
-			return cleaningDecision{Step: "oven_type", Text: "Духовка бытовая или промышленная?"}
-		case work.Count == 0:
-			return cleaningDecision{Step: "oven_count", Text: "Сколько духовок нужно помыть изнутри?"}
-		case work.Count > 10:
-			return decisionHandoff("manager_decision", "oven_quantity", "Менеджеру нужно оценить объём мойки духовок.")
+	var extras []*ExtraLine
+	rules, works := draft.rulesForWork(), draft.extraWorks()
+	for _, work := range works {
+		if _, known := rules[work.Code]; !known {
+			_, stop := evaluateExtra(work, PricingRule{}, false)
+			return *stop
 		}
-		oven = &OvenLine{Count: work.Count, Rate: rule.Rate, Minutes: rule.Minutes, Version: rule.Version, Optional: work.Deferral == "yes"}
+	}
+	for _, work := range works {
+		line, stop := evaluateExtra(work, rules[work.Code], true)
+		if stop != nil {
+			return *stop
+		}
+		extras = append(extras, line)
 	}
 	if draft.Fields["kind"].Value == "" {
 		return cleaningDecision{Step: "kind", Text: "Какая уборка нужна?"}
@@ -132,7 +223,7 @@ func evaluateCleaning(draft Analysis, windowResolved bool) cleaningDecision {
 	if draft.WindowCountNeeded && intent.Windows == 0 {
 		return cleaningDecision{Step: "window_count", Text: "Сколько окон нужно помыть?"}
 	}
-	plan := planBudget(draft.Service, draft.Fields, intent, oven)
+	plan := planBudget(draft.Service, draft.Fields, intent, extras...)
 	if plan.Full == nil {
 		return decisionHandoff("missing_rate", "cleaning_rate", "Менеджеру нужно уточнить стоимость этого вида уборки.")
 	}
@@ -140,26 +231,40 @@ func evaluateCleaning(draft Analysis, windowResolved bool) cleaningDecision {
 	if plan.OverBy > 0 {
 		estimate = plan.Fit
 	}
+	oven := findExtra(extras, ovenCode)
 	if estimate != nil {
-		return cleaningDecision{Step: "estimate", Estimate: estimate, Plan: plan, Oven: oven}
+		return cleaningDecision{Step: "estimate", Estimate: estimate, Plan: plan, Oven: oven, Extras: extras}
 	}
 	possible := intent
 	possible.RequiredWindows = 0
 	if draft.WindowChoiceNeeded && !windowResolved {
-		if fit := planBudget(draft.Service, draft.Fields, possible, oven).Fit; fit != nil {
+		if fit := planBudget(draft.Service, draft.Fields, possible, extras...).Fit; fit != nil {
 			return cleaningDecision{Step: "window_choice", Suggest: fit.Windows,
 				Text: fmt.Sprintf("При вашем бюджете можем включить мойку %d шт. из %d. Все окна обязательны сейчас или часть можно отложить?", fit.Windows, intent.Windows)}
 		}
 	}
-	if draft.Oven != nil && draft.Oven.Deferral == "" {
-		optional := *oven
-		optional.Optional = true
-		if planBudget(draft.Service, draft.Fields, intent, &optional).Fit != nil ||
-			(draft.WindowChoiceNeeded && !windowResolved && planBudget(draft.Service, draft.Fields, possible, &optional).Fit != nil) {
-			return cleaningDecision{Step: "oven_choice", Text: "Полный состав выходит за бюджет. Можно отложить мытьё духовки?"}
+	var nextOptional *ExtraWork
+	var allowed []*ExtraLine
+	for i, line := range extras {
+		work := &works[i]
+		candidate := *line
+		if rules[work.Code].AllowDeferral && work.Deferral == "" {
+			candidate.Optional = true
+			if nextOptional == nil {
+				nextOptional = work
+			}
 		}
+		allowed = append(allowed, &candidate)
+	}
+	if nextOptional != nil && (planBudget(draft.Service, draft.Fields, intent, allowed...).Fit != nil ||
+		(draft.WindowChoiceNeeded && !windowResolved && planBudget(draft.Service, draft.Fields, possible, allowed...).Fit != nil)) {
+		step := "extra_choice"
+		if nextOptional.Code == ovenCode {
+			step = "oven_choice"
+		}
+		return cleaningDecision{Step: step, WorkCode: nextOptional.Code, Text: fmt.Sprintf("Полный состав выходит за бюджет. Можно отложить работу «%s»?", nextOptional.Label)}
 	}
 	decision := decisionHandoff("manager_decision", "budget", fmt.Sprintf("Обязательный состав стоит %s, бюджет — %s. Менеджеру нужно согласовать цену или объём.", rublesText(plan.Full.Total), rublesText(intent.Budget)))
-	decision.Oven = oven
+	decision.Oven, decision.Extras = oven, extras
 	return decision
 }

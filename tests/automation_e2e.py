@@ -74,8 +74,8 @@ with sync_playwright() as driver:
     assert control[0]["before"] == control[0]["after"]
     assert control[1]["after"]["status"] == "manager"
 
-    owner.get_by_label("Цена за бытовую духовку, ₽").fill("1250")
-    owner.get_by_label("Если тип духовки неизвестен").select_option("manager")
+    owner.get_by_label("Цена, ₽").fill("1250")
+    owner.get_by_label("Если вариант неизвестен").select_option("manager")
     owner.get_by_role("button", name="Сохранить черновик").click()
     expect(owner.get_by_role("button", name="Включить правило")).to_have_count(0)
     stale = staff.request.post(ROOT + "/publish", headers=HEADERS,
@@ -83,8 +83,8 @@ with sync_playwright() as driver:
     assert stale.status == 409
     owner.get_by_role("button", name="Проверить на прошлых заявках").click()
     expect(owner.get_by_text("Менеджеру · 2", exact=True)).to_be_visible()
-    owner.get_by_label("Цена за бытовую духовку, ₽").fill("1200")
-    owner.get_by_label("Если тип духовки неизвестен").select_option("ask")
+    owner.get_by_label("Цена, ₽").fill("1200")
+    owner.get_by_label("Если вариант неизвестен").select_option("ask")
     owner.get_by_role("button", name="Сохранить черновик").click()
     owner.get_by_role("button", name="Проверить на прошлых заявках").click()
     expect(owner.get_by_role("button", name="Включить правило")).to_be_enabled()
@@ -122,6 +122,35 @@ with sync_playwright() as driver:
     expect(page.get_by_role("heading", name="Заявка передана менеджеру.", exact=False)).to_be_visible()
     groups = get(staff, ROOT)["groups"]
     assert any(group["code"] == "oven_industrial" and group["count"] == 1 for group in groups)
+    for label, code, basis, price, minutes, alias in (
+        ("Чистка дивана", "sofa_cleaning", "fixed", "2000", "45", "чистка дивана\nпочистить 2 дивана"),
+        ("Мытьё холодильника изнутри", "fridge_inside", "unit", "800", "15", "холодильник изнутри\nхолодильника изнутри"),
+    ):
+        owner.get_by_role("button", name=f"{label} 2").click()
+        expect(owner.get_by_role("heading", name=label, exact=True)).to_be_visible()
+        owner.get_by_label("Название в смете").fill(label)
+        owner.get_by_label("Способ расчёта").select_option(basis)
+        owner.get_by_label("Цена, ₽").fill(price)
+        owner.get_by_label("Длительность, мин").fill(minutes)
+        owner.get_by_label("Фразы для распознавания", exact=False).fill(alias)
+        owner.get_by_role("button", name="Сохранить черновик").click()
+        owner.get_by_role("button", name="Проверить на прошлых заявках").click()
+        owner.get_by_role("button", name="Включить правило").click()
+        expect(owner.get_by_text("Правило включено для новых заявок.", exact=True)).to_be_visible()
+        assert get(staff, ROOT + "?code=" + code)["active"]["basis"] == basis
+    assert get(staff, ROOT)["active"]["rate"] == 120_000
+
+    page.get_by_role("button", name="Новая заявка").click()
+    start(page, "Генеральная уборка 70 м². Нужна чистка дивана. Помойте 2 холодильника изнутри.")
+    answer(page, "Желаемая дата визита", (today + timedelta(days=2)).isoformat())
+    answer(page, "Адрес уборки", "Лесная, 19")
+    identify(page)
+    expect(page.get_by_text("13 400 ₽", exact=True)).to_be_visible()
+    expect(page.get_by_text("Чистка дивана", exact=True).last).to_be_visible()
+    page.get_by_role("button", name="Подтвердить смету").click()
+    expect(page.get_by_text("4 ч 15 мин", exact=True)).to_be_visible()
+    order = get(staff, "/api/manager/leads")[0]["order"]
+    assert order["assignment"]["extraCounts"] == {"sofa_cleaning": 1, "fridge_inside": 2}
     owner.set_viewport_size({"width": 375, "height": 850})
     assert owner.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-    print("Oven history, immutable replay, stale check, publication, live estimate and CRM duration: OK")
+    print("Three work rules, immutable replay, stale check, multi-work estimate and CRM duration: OK")

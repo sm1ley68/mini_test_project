@@ -78,18 +78,20 @@ type Summary struct {
 }
 
 type Analysis struct {
-	ID                 string       `json:"id"`
-	Service            Service      `json:"service"`
-	Text               string       `json:"text"`
-	Fields             Fields       `json:"fields"`
-	Mode               string       `json:"mode"`
-	Date               string       `json:"date"`
-	Intent             *OrderIntent `json:"intent,omitempty"`
-	WindowChoiceNeeded bool         `json:"windowChoiceNeeded,omitempty"`
-	WindowCountNeeded  bool         `json:"windowCountNeeded,omitempty"`
-	Unpriced           string       `json:"unpriced,omitempty"`
-	Oven               *OvenWork    `json:"oven,omitempty"`
-	OvenRule           *OvenRule    `json:"ovenRule,omitempty"`
+	ID                 string                 `json:"id"`
+	Service            Service                `json:"service"`
+	Text               string                 `json:"text"`
+	Fields             Fields                 `json:"fields"`
+	Mode               string                 `json:"mode"`
+	Date               string                 `json:"date"`
+	Intent             *OrderIntent           `json:"intent,omitempty"`
+	WindowChoiceNeeded bool                   `json:"windowChoiceNeeded,omitempty"`
+	WindowCountNeeded  bool                   `json:"windowCountNeeded,omitempty"`
+	Unpriced           string                 `json:"unpriced,omitempty"`
+	Oven               *OvenWork              `json:"oven,omitempty"`
+	OvenRule           *OvenRule              `json:"ovenRule,omitempty"`
+	Extras             []ExtraWork            `json:"extras,omitempty"`
+	WorkRules          map[string]PricingRule `json:"workRules,omitempty"`
 }
 
 type Event struct {
@@ -119,6 +121,7 @@ type Lead struct {
 	OrderPlan      *BudgetPlan `json:"orderPlan,omitempty"`
 	ManagerReason  string      `json:"managerReason,omitempty"`
 	Oven           *OvenWork   `json:"oven,omitempty"`
+	Extras         []ExtraWork `json:"extras,omitempty"`
 	AutoConfirmed  bool        `json:"autoConfirmed,omitempty"`
 }
 

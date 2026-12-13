@@ -2,12 +2,21 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api, leadNumber, message, money } from "./api";
 import { Alert, Button } from "./components";
 
-type Rule = { version: number; rate: number; minutes: number; unknownType: "ask" | "manager" };
+type Rule = {
+  version: number; code: string; label: string; rate: number; minutes: number; basis: "fixed" | "unit"; unit: string;
+  aliases?: string[]; variant?: string; maxCount: number; unknownType: "ask" | "manager";
+  unknownCount: "ask" | "manager"; allowDeferral: boolean;
+};
+type RuleForm = {
+  label: string; rate: string; minutes: string; basis: Rule["basis"]; unit: string; aliases: string; variant: string;
+  maxCount: string; unknownType: Rule["unknownType"]; unknownCount: Rule["unknownCount"]; allowDeferral: boolean;
+};
 type Example = {
   leadId: string; number: number; text: string; evidence: string; reason: string; tariff: number; demo?: boolean;
+  extra?: { variant?: string; count?: number };
   oven?: { kind?: string; count?: number };
 };
-type Group = { category: string; code: string; count: number };
+type Group = { category: string; code: string; count: number; label?: string; editable: boolean };
 type Decision = { status: "estimate" | "question" | "manager"; reason: string; total?: number };
 type Replay = {
   id: string; rule: number; tariffVersion: number; rows: { example: Example; before: Decision; after: Decision; control?: boolean }[];
@@ -43,44 +52,66 @@ export function Automation() {
   const [data, setData] = useState<State>();
   const [selected, setSelected] = useState("");
   const [examples, setExamples] = useState<Example[]>();
-  const [rate, setRate] = useState("1200");
-  const [minutes, setMinutes] = useState("30");
-  const [unknownType, setUnknownType] = useState<Rule["unknownType"]>("ask");
+  const [form, setForm] = useState<RuleForm>();
+  const [loadedCode, setLoadedCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  function apply(state: State) {
+  function variantLabel(value?: string) {
+    return value === "household" ? "бытовая" : value === "industrial" ? "промышленная" : value ?? "";
+  }
+
+  function apply(state: State, key: string, sources?: Example[]) {
     setData(state);
-    setSelected((old) => old || (state.groups.some((group) => groupKey(group) === ovenGroup) ? ovenGroup
-      : state.groups[0] ? groupKey(state.groups[0]) : ""));
+    const code = key.split("/")[1];
+    setLoadedCode(code ?? "");
+    const group = state.groups.find((item) => groupKey(item) === key);
     const rule = state.draft ?? state.active;
-    if (rule) {
-      setRate(String(rule.rate / 100));
-      setMinutes(String(rule.minutes));
-      setUnknownType(rule.unknownType);
+    if (!group?.editable) { setForm(undefined); return; }
+    const oven = code === ovenCode;
+    setForm({
+      label: rule?.label || group.label || labels[group.code] || "",
+      rate: rule ? String(rule.rate / 100) : oven ? "1200" : "",
+      minutes: rule ? String(rule.minutes) : oven ? "30" : "",
+      unit: rule?.unit || "шт.",
+      basis: rule?.basis || "unit",
+      aliases: rule?.aliases?.join("\n") ?? (oven ? "" : sources?.[0]?.evidence ?? ""),
+      variant: rule ? variantLabel(rule.variant) : oven ? "бытовая" : "",
+      maxCount: rule ? String(rule.maxCount) : "10",
+      unknownType: rule?.unknownType ?? "ask",
+      unknownCount: rule?.unknownCount ?? "ask",
+      allowDeferral: rule?.allowDeferral ?? true,
+    });
+  }
+
+  async function reload(key: string) {
+    const [category, code] = key.split("/");
+    const params = new URLSearchParams({ category, code });
+    const [state, sources] = await Promise.all([api<State>(endpoint + "?code=" + encodeURIComponent(code ?? "")),
+      key ? api<Example[]>(`${endpoint}/examples?${params}`) : Promise.resolve([])]);
+    setExamples(sources);
+    apply(state, key, sources);
+    if (!key && state.groups[0]) {
+      setSelected(groupKey(state.groups.find((item) => item.editable) ?? state.groups[0]));
     }
   }
 
   useEffect(() => {
     let active = true;
-    api<State>(endpoint).then((state) => { if (active) apply(state); })
-      .catch((failure) => { if (active) setError(message(failure)); });
-    return () => { active = false; };
-  }, []);
-
-  const group = data?.groups.find((item) => groupKey(item) === selected);
-  const groupCount = group?.count;
-  useEffect(() => {
-    if (!selected) return;
-    let active = true;
     const [category, code] = selected.split("/");
     const params = new URLSearchParams({ category, code });
-    api<Example[]>(`${endpoint}/examples?${params}`).then((items) => { if (active) setExamples(items); })
-      .catch((failure) => { if (active) setError(message(failure)); });
+    Promise.all([api<State>(endpoint + "?code=" + encodeURIComponent(code ?? "")),
+      selected ? api<Example[]>(`${endpoint}/examples?${params}`) : Promise.resolve([])]).then(([state, sources]) => {
+      if (!active) return;
+      setExamples(sources);
+      apply(state, selected, sources);
+      if (!selected && state.groups[0]) setSelected(groupKey(state.groups.find((item) => item.editable) ?? state.groups[0]));
+    }).catch((failure) => { if (active) setError(message(failure)); });
     return () => { active = false; };
-  }, [selected, groupCount]);
+  }, [selected]);
 
+  const group = data?.groups.find((item) => groupKey(item) === selected);
   async function run(action: () => Promise<void>) {
     setBusy(true);
     setError("");
@@ -90,21 +121,35 @@ export function Automation() {
     finally { setBusy(false); }
   }
 
-  const price = Math.round(Number(rate) * 100);
-  const expectedMinutes = Number(minutes);
+  const code = group?.code ?? "";
   const draft = data?.draft;
-  const saved = !!draft && draft.rate === price && draft.minutes === expectedMinutes && draft.unknownType === unknownType;
-  const editable = selected === ovenGroup && !!group;
+  const editable = !!group?.editable && !!form && code === loadedCode;
+  const aliases = form?.aliases.split(/\n+/).map((text) => text.trim()).filter(Boolean) ?? [];
+  const price = Math.round(Number(form?.rate) * 100);
+  const minutes = Number(form?.minutes);
+  const saved = !!draft && !!form && draft.rate === price && draft.minutes === minutes &&
+    draft.label === form.label.trim() && draft.basis === form.basis && draft.unit === (form.basis === "fixed" ? "за работу" : form.unit.trim()) &&
+    draft.maxCount === (form.basis === "fixed" ? 1 : Number(form.maxCount)) &&
+    draft.unknownType === form.unknownType && draft.unknownCount === form.unknownCount &&
+    variantLabel(draft.variant) === form.variant.trim().toLowerCase() && draft.allowDeferral === form.allowDeferral &&
+    (draft.aliases ?? []).join("\n") === aliases.join("\n");
   const report = saved ? data?.replay : undefined;
   const comparisons = report?.rows.filter((row) => !row.control) ?? [];
   const count = (status: Decision["status"]) => comparisons.filter((row) => row.after.status === status).length;
   const unlocked = comparisons.filter((row) => row.before.status !== "estimate" && row.after.status === "estimate").length;
 
+  function set<K extends keyof RuleForm>(key: K, value: RuleForm[K]) {
+    setForm((current) => current && { ...current, [key]: value });
+  }
+
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!form) return;
     void run(async () => {
-      const savedDraft = await api<Rule>(endpoint + "/draft", "POST", { version: draft?.version ?? 0, rate: price, minutes: expectedMinutes, unknownType });
-      setData((state) => state && { ...state, draft: savedDraft, replay: undefined });
+      await api<Rule>(endpoint + "/draft", "POST", {
+        ...form, version: draft?.version ?? 0, code, aliases, rate: price, minutes, maxCount: Number(form.maxCount),
+      });
+      await reload(selected);
       setNotice("Черновик сохранён.");
     });
   }
@@ -114,12 +159,12 @@ export function Automation() {
       <div><p className="context">Автоматизация</p><h1>Почему заявки уходят менеджеру</h1>
         <p>Откройте причину передачи, проверьте правило расчёта на прошлых заявках и включите его для новых.</p></div>
       <div className="controls">
-        <Button disabled={busy} onClick={() => void run(async () => apply(await api<State>(endpoint)))}>Обновить</Button>
-        {data?.demo && !data.groups.some((item) => item.code === ovenCode) && <Button kind="primary" disabled={busy}
+        <Button disabled={busy} onClick={() => void run(async () => reload(selected))}>Обновить</Button>
+        {data?.demo && !data.groups.some((item) => item.code === "fridge_inside") && <Button kind="primary" disabled={busy}
           onClick={() => void run(async () => {
             await api(endpoint + "/demo", "POST", {});
             setSelected(ovenGroup);
-            apply(await api<State>(endpoint));
+            await reload(ovenGroup);
           })}>Загрузить демо-примеры</Button>}
       </div>
     </header>
@@ -134,48 +179,78 @@ export function Automation() {
           {data.groups.filter((item) => item.category === category).map((item) =>
             <button type="button" className={`automation-group ${groupKey(item) === selected ? "active" : ""}`}
               key={groupKey(item)} aria-pressed={groupKey(item) === selected}
+              disabled={busy}
               onClick={() => { if (groupKey(item) !== selected) { setExamples(undefined); setSelected(groupKey(item)); } }}>
-              <span>{labels[item.code] ?? label}</span><strong>{item.count}</strong>
+              <span>{item.label || labels[item.code] || label}</span><strong>{item.count}</strong>
             </button>)}
           {!data.groups.some((item) => item.category === category) && <p className="muted">Заявок пока нет</p>}
         </section>)}
       </aside>
       <div className="automation-content">
         {group ? <section className="panel pad">
-          <h2>{labels[group.code] ?? categories[group.category]}</h2>
+          <h2>{group.label || labels[group.code] || categories[group.category]}</h2>
           <p className="muted">Уникальных заявок · {group.count}</p>
           <div className="automation-examples">
             {examples?.map((item) => <details key={item.leadId}>
               <summary>{leadNumber(item.number)} · {item.evidence || item.text}{item.demo && <small>Демо</small>}</summary>
               <p>{item.text}</p>
-              {item.oven && <p>Тип · {item.oven.kind === "household" ? "Бытовая" : item.oven.kind === "industrial" ? "Промышленная" : "Не указан"} · Количество · {item.oven.count || "Не указано"}</p>}
+              {(item.extra || item.oven) && <p>Вариант · {variantLabel(item.extra?.variant ?? item.oven?.kind) || "Не указан"} · Количество · {item.extra?.count ?? item.oven?.count ?? "Не указано"}</p>}
               <p className="muted">{item.reason} Версия прайса {item.tariff}.</p>
               <a href={`/manager?lead=${item.leadId}`}>Открыть заявку</a>
             </details>)}
           </div>
         </section> : <p className="notice">Здесь появятся причины после передачи заявок менеджеру.</p>}
-        {editable && <section className="panel pad">
+        {editable && form && <section className="panel pad">
           <div className="automation-rule-head">
             <div><h2>Правило расчёта</h2>
               <p className="muted">{data.active
-                ? `Действует версия ${data.active.version} · ${money(data.active.rate)} за штуку · ${data.active.minutes} мин`
+                ? `Действует версия ${data.active.version} · ${money(data.active.rate)} · ${data.active.unit} · ${data.active.minutes} мин`
                 : "Ставка для этой работы пока не включена."}</p></div>
             {draft && <span className="status wait">Черновик {draft.version}</span>}
           </div>
           <form onSubmit={save}>
             <div className="input-grid">
-              <label className="label"><span>Цена за бытовую духовку, ₽</span>
-                <input type="number" required min="0.01" max="100000" step="0.01" value={rate}
-                  onChange={(event) => setRate(event.target.value)} /></label>
-              <label className="label"><span>Минут на одну духовку</span>
-                <input type="number" required min="5" max="240" value={minutes}
-                  onChange={(event) => setMinutes(event.target.value)} /></label>
-              <label className="label"><span>Если тип духовки неизвестен</span>
-                <select value={unknownType} onChange={(event) => setUnknownType(event.target.value === "manager" ? "manager" : "ask")}>
+              <label className="label"><span>Название в смете</span>
+                <input required minLength={3} maxLength={80} value={form.label} onChange={(event) => set("label", event.target.value)} />
+              </label>
+              <label className="label"><span>Способ расчёта</span>
+                <select value={form.basis} onChange={(event) => set("basis", event.target.value === "fixed" ? "fixed" : "unit")}>
+                  <option value="unit">За единицу</option><option value="fixed">Фиксированная цена за работу</option>
+                </select>
+              </label>
+              <label className="label"><span>Цена, ₽</span>
+                <input type="number" required min="0.01" max="100000" step="0.01" value={form.rate} onChange={(event) => set("rate", event.target.value)} />
+              </label>
+              <label className="label"><span>Длительность, мин</span>
+                <input type="number" required min="5" max="240" value={form.minutes} onChange={(event) => set("minutes", event.target.value)} />
+              </label>
+              {form.basis === "unit" && <>
+                <label className="label"><span>Единица расчёта</span>
+                  <input required maxLength={16} value={form.unit} onChange={(event) => set("unit", event.target.value)} />
+                </label>
+                <label className="label"><span>Максимальное количество</span>
+                  <input type="number" required min="1" max="100" value={form.maxCount} onChange={(event) => set("maxCount", event.target.value)} />
+                </label>
+                <label className="label"><span>Если количество неизвестно</span>
+                  <select value={form.unknownCount} onChange={(event) => set("unknownCount", event.target.value === "manager" ? "manager" : "ask")}>
+                    <option value="ask">Спросить клиента</option><option value="manager">Передать менеджеру</option>
+                  </select>
+                </label>
+              </>}
+              <label className="label"><span>Допустимый вариант</span>
+                <input maxLength={60} placeholder="Любой" value={form.variant} onChange={(event) => set("variant", event.target.value)} />
+              </label>
+              {form.variant.trim() && <label className="label"><span>Если вариант неизвестен</span>
+                <select value={form.unknownType} onChange={(event) => set("unknownType", event.target.value === "manager" ? "manager" : "ask")}>
                   <option value="ask">Спросить клиента</option><option value="manager">Передать менеджеру</option>
-                </select></label>
+                </select>
+              </label>}
             </div>
-            <p className="muted">Бытовая и количество известно — рассчитать. Количество неизвестно — спросить. Промышленная — передать менеджеру.</p>
+            {code !== ovenCode && <label className="label automation-aliases"><span>Фразы для распознавания · одна на строку</span>
+              <textarea required value={form.aliases} onChange={(event) => set("aliases", event.target.value)} rows={3} />
+            </label>}
+            <label className="order-check"><input type="checkbox" checked={form.allowDeferral}
+              onChange={(event) => set("allowDeferral", event.target.checked)} />Разрешить перенос с согласия клиента</label>
             <div className="controls">
               <Button type="submit" disabled={busy || saved}>Сохранить черновик</Button>
               <Button kind="primary" disabled={busy || !saved} onClick={() => draft && void run(async () => {
@@ -191,7 +266,7 @@ export function Automation() {
           </div><Button kind="primary" disabled={busy} onClick={() => void run(async () => {
             try {
               await api(endpoint + "/publish", "POST", { version: report.rule, replayId: report.id });
-              apply(await api<State>(endpoint));
+              await reload(selected);
               setNotice("Правило включено для новых заявок.");
             } catch (failure) {
               setData((state) => state && { ...state, replay: undefined });

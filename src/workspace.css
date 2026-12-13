@@ -357,6 +357,7 @@ form > .agent-message { margin-bottom: 13px; }
 .automation-comparison p { margin: 4px 0; font-size: .88rem; }
 .automation-result { display: grid; justify-items: start; gap: 4px; }
 .automation-result small { color: var(--muted); }
+.automation-aliases { margin-top: 12px; }
 .automation-mobile-label { display: none; }
 @media (max-width: 760px) {
   .automation-layout { grid-template-columns: minmax(0, 1fr); }

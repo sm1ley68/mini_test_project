@@ -52,6 +52,8 @@ export function EstimatePage({ token }: { token: string }) {
         <p className="notice">Смета выше указанного бюджета на {money(offer.estimate.total - offer.budget)}.</p>}
       {offer.remaining > 0 && <p className="notice">Отложенные работы · мойка окон, {offer.remaining} шт.</p>}
       {!!offer.deferredOvens && <p className="notice">Отложенные работы · мытьё духовки, {offer.deferredOvens} шт.</p>}
+      {offer.deferredExtras?.filter((extra) => extra.code !== "oven_inside").map((extra) =>
+        <p className="notice" key={extra.code}>Отложенные работы · {extra.label} · {extra.count} {extra.unit}</p>)}
       {offer.state === "pending" && <form onSubmit={confirm}>
         {offer.remaining > 0 && <>
           <label className="order-check"><input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />

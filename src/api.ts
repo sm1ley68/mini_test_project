@@ -58,6 +58,7 @@ export type Lead = Analysis & {
   orderPlan?: BudgetPlan;
   managerReason?: string;
   oven?: { kind?: string; count?: number; evidence: string };
+  extras?: { code: string; label: string; variant?: string; count?: number; evidence: string }[];
   autoConfirmed?: boolean;
 };
 
@@ -109,10 +110,11 @@ export const leadNumber = (value: number) => "№ " + String(value).padStart(3, 
 export type OrderIntent = { budget: number; windows: number; requiredWindows: number };
 export type Option = "full" | "fit";
 
-export type OvenLine = { count: number; rate: number; minutes: number; version: number };
+export type ExtraLine = { code?: string; label?: string; unit?: string; count: number; rate: number; minutes: number; version: number };
+export type OvenLine = ExtraLine;
 export type Estimate = {
   kind: string; service: string; area: string; base: number; windows: number; rate: number; total: number;
-  oven?: OvenLine; tariffVersion?: number;
+  oven?: OvenLine; extras?: ExtraLine[]; tariffVersion?: number;
 };
 
 export type BudgetPlan = { full: Estimate | null; fit: Estimate | null; overBy: number };
@@ -120,14 +122,14 @@ export type Offer = { token: string; revision: number; estimate: Estimate; reque
 export type Confirmation = { revision: number; estimate: Estimate; at: string };
 export type Assignment = {
   kind: string; area: string; windows: number; total: number; invoice: number | null;
-  ovens?: number; revision?: number; at?: string;
+  ovens?: number; extraCounts?: Record<string, number>; revision?: number; at?: string;
 };
-export type DeferredWork = { windows: number; reminder?: string; booked?: string; oven?: OvenLine };
+export type DeferredWork = { windows: number; reminder?: string; booked?: string; oven?: OvenLine; extras?: ExtraLine[] };
 export type RepeatBooking = { windows: number; rate: number; day: string; at: string };
 
 export type Order = {
   intent: OrderIntent; selection?: Option; offer?: Offer; confirmations: Confirmation[];
-  assignment?: Assignment; deferred?: DeferredWork; bookings?: RepeatBooking[]; oven?: OvenLine;
+  assignment?: Assignment; deferred?: DeferredWork; bookings?: RepeatBooking[]; oven?: OvenLine; extras?: ExtraLine[];
 };
 
 export type Audit = {
@@ -139,7 +141,7 @@ export type AuditRow = { id: string; number: number; customer: string; audit: Au
 
 export type EstimateView = {
   number: number; revision: number; estimate: Estimate; remaining: number; budget: number;
-  today: string; expires: string; state: "pending" | "confirmed" | "expired"; reminder?: string; deferredOvens?: number;
+  today: string; expires: string; state: "pending" | "confirmed" | "expired"; reminder?: string; deferredOvens?: number; deferredExtras?: ExtraLine[];
 };
 
 export type RepeatPreview = { windows: number; rate: number; total: number; today: string };

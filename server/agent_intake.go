@@ -30,6 +30,8 @@ type agentPrompt struct {
 	ReviewReason    string        `json:"reviewReason,omitempty"`
 	SuggestedWindow int           `json:"suggestedWindow,omitempty"`
 	DeferredOvens   int           `json:"deferredOvens,omitempty"`
+	DeferredExtras  []*ExtraLine  `json:"deferredExtras,omitempty"`
+	WorkCode        string        `json:"-"`
 	Cause           *handoffCause `json:"-"`
 }
 
@@ -79,6 +81,7 @@ func (chat agentChat) view(today string, order *Order) agentView {
 			}
 			if order.Deferred != nil {
 				view.Prompt.DeferredOvens = order.Deferred.Oven.count()
+				view.Prompt.DeferredExtras = order.Deferred.Extras
 			}
 			if order.Offer != nil && order.Offer.Revision == confirmed.Revision {
 				view.EstimateToken = order.Offer.Token
@@ -140,14 +143,20 @@ func (chat agentChat) prompt() agentPrompt {
 		return agentPrompt{Step: decision.Step, Text: decision.Text, SuggestedWindow: decision.Suggest,
 			Options: []agentOption{{Value: "all", Label: "Все окна обязательны"}, {Value: "defer", Label: "Часть можно отложить"}}}
 	case "oven_type":
-		return agentPrompt{Step: decision.Step, Text: decision.Text,
+		return agentPrompt{Step: decision.Step, Text: decision.Text, WorkCode: decision.WorkCode,
 			Options: []agentOption{{Value: "household", Label: "Бытовая"}, {Value: "industrial", Label: "Промышленная"}}}
 	case "oven_choice":
-		return agentPrompt{Step: decision.Step, Text: decision.Text,
+		return agentPrompt{Step: decision.Step, Text: decision.Text, WorkCode: decision.WorkCode,
 			Options: []agentOption{{Value: "no", Label: "Духовка нужна сейчас"}, {Value: "yes", Label: "Духовку можно отложить"}}}
+	case "extra_variant":
+		return agentPrompt{Step: decision.Step, Text: decision.Text, WorkCode: decision.WorkCode,
+			Options: []agentOption{{Value: "yes", Label: "Подходит"}, {Value: "no", Label: "Другой вариант"}}}
+	case "extra_choice":
+		return agentPrompt{Step: decision.Step, Text: decision.Text, WorkCode: decision.WorkCode,
+			Options: []agentOption{{Value: "no", Label: "Нужно выполнить сейчас"}, {Value: "yes", Label: "Можно отложить"}}}
 	}
 	if decision.Estimate == nil {
-		return agentPrompt{Step: decision.Step, Text: decision.Text}
+		return agentPrompt{Step: decision.Step, Text: decision.Text, WorkCode: decision.WorkCode}
 	}
 	for _, field := range draft.Service.Fields {
 		if !field.Required || draft.Fields[field.Key].Value != "" {
@@ -165,7 +174,8 @@ func (chat agentChat) prompt() agentPrompt {
 	}
 	return agentPrompt{Step: "confirm", Text: "Смета готова. Подтвердите состав работ и стоимость.",
 		Estimate: decision.Estimate, Remaining: intent.Windows - decision.Estimate.Windows, FullTotal: decision.Plan.Full.Total,
-		DeferredOvens: decision.Oven.count() - decision.Estimate.Oven.count()}
+		DeferredOvens:  decision.Oven.count() - decision.Estimate.Oven.count(),
+		DeferredExtras: deferredExtras(decision.Extras, decision.Estimate.Extras)}
 }
 
 func fieldPrompt(field Field, question string) agentPrompt {
@@ -225,33 +235,8 @@ func (chat *agentChat) answer(prompt agentPrompt, input agentTurn, today string)
 		chat.Draft.WindowCountNeeded = false
 		chat.Draft.WindowChoiceNeeded = n > 0
 		return fmt.Sprintf("Окон нужно помыть: %d.", n), nil
-	case "oven_type":
-		switch value {
-		case "household":
-			chat.Draft.Oven.Kind = value
-			return "Бытовая духовка.", nil
-		case "industrial":
-			chat.Draft.Oven.Kind = value
-			return "Промышленная духовка.", nil
-		}
-		return "", errors.New("Выберите тип духовки.")
-	case "oven_count":
-		n, err := strconv.Atoi(value)
-		if err != nil || n < 1 || n > 30 {
-			return "", errors.New("Укажите количество духовок от 1 до 30.")
-		}
-		chat.Draft.Oven.Count = n
-		return fmt.Sprintf("Духовок: %d.", n), nil
-	case "oven_choice":
-		switch value {
-		case "yes":
-			chat.Draft.Oven.Deferral = value
-			return "Духовку можно отложить.", nil
-		case "no":
-			chat.Draft.Oven.Deferral = value
-			return "Духовка нужна сейчас.", nil
-		}
-		return "", errors.New("Уточните, можно ли отложить эту работу.")
+	case "oven_type", "extra_variant", "oven_count", "extra_count", "oven_choice", "extra_choice":
+		return chat.answerWork(prompt, value)
 	case "window_choice":
 		intent := chat.intent()
 		switch value {
@@ -280,6 +265,51 @@ func (chat *agentChat) answer(prompt agentPrompt, input agentTurn, today string)
 	}
 }
 
+func (chat *agentChat) answerWork(prompt agentPrompt, value string) (string, error) {
+	works := chat.Draft.extraWorks()
+	for i := range works {
+		work := &works[i]
+		if work.Code != prompt.WorkCode {
+			continue
+		}
+		var reply string
+		switch prompt.Step {
+		case "oven_type":
+			if value == "household" {
+				work.Variant, reply = value, "Бытовая духовка."
+			}
+			if value == "industrial" {
+				work.Variant, reply = value, "Промышленная духовка."
+			}
+		case "extra_variant":
+			if value == "yes" {
+				work.Variant, reply = chat.Draft.rulesForWork()[work.Code].Variant, "Подходит."
+			}
+			if value == "no" {
+				work.Variant, reply = "other", "Другой вариант."
+			}
+		case "oven_count", "extra_count":
+			count, err := strconv.Atoi(value)
+			if err != nil || count < 1 || count > 100 {
+				return "", errors.New("Укажите целое количество от 1 до 100.")
+			}
+			work.Count, reply = count, fmt.Sprintf("Количество: %d.", count)
+		case "oven_choice", "extra_choice":
+			if value == "yes" {
+				work.Deferral, reply = value, "Эту работу можно отложить."
+			}
+			if value == "no" {
+				work.Deferral, reply = value, "Работу нужно выполнить сейчас."
+			}
+		}
+		if reply != "" {
+			chat.Draft.Extras = works
+			return reply, nil
+		}
+	}
+	return "", errors.New("Проверьте ответ по допработе.")
+}
+
 func (chat *agentChat) addTurn(prompt, userText string) {
 	chat.Messages = append(chat.Messages, agentMessage{Role: "agent", Text: prompt}, agentMessage{Role: "client", Text: userText})
 	if len(chat.Messages) > 31 {
@@ -291,17 +321,17 @@ func (chat *agentChat) finalize(prompt agentPrompt, input agentTurn, today strin
 	draft := chat.Draft
 	lead := &Lead{ID: chat.ID, Service: draft.Service, Text: draft.Text, Fields: draft.Fields,
 		Customer: chat.Name, Contact: chat.Contact, Status: "new", Date: draft.Date, Mode: draft.Mode,
-		Oven:          draft.Oven,
+		Oven: draft.Oven, Extras: draft.extraWorks(),
 		ReadyAtIntake: summarize(draft.Service, draft.Fields).Ready, Events: []Event{{At: now, Action: "submitted"}},
 	}
 	if input.Action == "handoff" && prompt.Step == "handoff" {
 		lead.ManagerReason = prompt.ReviewReason
-		var oven *OvenLine
-		if draft.Oven != nil {
-			oven = evaluateCleaning(draft, chat.WindowResolved).Oven
+		var decision cleaningDecision
+		if len(draft.extraWorks()) > 0 {
+			decision = evaluateCleaning(draft, chat.WindowResolved)
 		}
-		if draft.Intent != nil || oven != nil {
-			lead.Order = &Order{Intent: chat.intent(), Confirmations: []Confirmation{}, Oven: oven}
+		if draft.Intent != nil || len(decision.Extras) > 0 {
+			lead.Order = &Order{Intent: chat.intent(), Confirmations: []Confirmation{}, Oven: decision.Oven, Extras: decision.Extras}
 		}
 		chat.Finished = "handoff"
 		chat.addTurn(prompt.Text, "Передать менеджеру.")
@@ -312,7 +342,7 @@ func (chat *agentChat) finalize(prompt agentPrompt, input agentTurn, today strin
 	}
 	intent := chat.intent()
 	choice := "full"
-	if prompt.Estimate.Windows < intent.Windows || prompt.DeferredOvens > 0 {
+	if prompt.Estimate.Windows < intent.Windows || prompt.DeferredOvens > 0 || len(prompt.DeferredExtras) > 0 {
 		choice = "fit"
 	}
 	if err := makeAutomaticOffer(lead, draft, &intent, choice, now); err != nil {
@@ -328,11 +358,15 @@ func (chat *agentChat) finalize(prompt agentPrompt, input agentTurn, today strin
 	return lead, nil
 }
 
-func (a *App) agentDraft(r *http.Request, service Service, text string) Analysis {
-	draft := Analysis{Service: service, Text: text, Date: a.today()}
-	draft.Mode, draft.Fields = a.extractFields(r.Context(), service, text, draft.Date)
+func (a *App) agentDraft(r *http.Request, service Service, text string, rules map[string]PricingRule) Analysis {
+	if service.ID == "cleaning" && rules == nil {
+		rules = map[string]PricingRule{}
+	}
+	draft := Analysis{Service: service, Text: text, Date: a.today(), WorkRules: rules}
+	var candidates []workCandidate
+	draft.Mode, draft.Fields, candidates = a.extractIntake(r.Context(), service, text, draft.Date, rules)
 	if service.ID == "cleaning" {
-		draft.Oven = requestedOven(text)
+		draft.Extras = collectExtraWork(text, candidates, rules)
 		describeOrderRequest(&draft)
 	}
 	return draft
@@ -364,8 +398,7 @@ func (a *App) startAgentChat(w http.ResponseWriter, r *http.Request) {
 		a.storeError(w, err)
 		return
 	}
-	draft := a.agentDraft(r, catalog.Service, text)
-	draft.OvenRule = catalog.Rule
+	draft := a.agentDraft(r, catalog.Service, text, catalog.Rules)
 	chat := agentChat{ID: newUUID(), Version: 1, Draft: draft,
 		Messages: []agentMessage{{Role: "client", Text: text}}}
 	if err := a.store.createAgentChat(r.Context(), chat); err != nil {
@@ -438,8 +471,7 @@ func (a *App) advanceAgentChat(w http.ResponseWriter, r *http.Request) {
 			problem(w, http.StatusTooManyRequests, "Слишком много попыток. Попробуйте через минуту.")
 			return
 		}
-		revised := a.agentDraft(r, chat.Draft.Service, text)
-		revised.OvenRule = chat.Draft.OvenRule
+		revised := a.agentDraft(r, chat.Draft.Service, text, chat.Draft.rulesForWork())
 		for key, previous := range chat.Draft.Fields {
 			if previous.Source == "customer" && revised.Fields[key].Value == "" {
 				revised.Fields[key] = previous
@@ -464,6 +496,11 @@ func (a *App) advanceAgentChat(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		chat.Manual = &handoffCause{Category: "missing_data", Code: prompt.Step, Reason: "Нужно уточнить " + field + "."}
+		for _, work := range chat.Draft.extraWorks() {
+			if work.Code == prompt.WorkCode {
+				chat.Manual.Code, chat.Manual.Label, chat.Manual.Evidence = work.Code, work.Label, work.Evidence
+			}
+		}
 		chat.addTurn(prompt.Text, "Нужна помощь менеджера.")
 	default:
 		err = errors.New("Выберите действие в диалоге.")
@@ -486,4 +523,5 @@ func (a *App) advanceAgentChat(w http.ResponseWriter, r *http.Request) {
 var manualDataField = map[string]string{
 	"kind": "вид уборки", "area": "площадь уборки", "date": "желаемую дату", "address": "адрес",
 	"window_count": "число окон", "oven_type": "тип духовки", "oven_count": "число духовок",
+	"extra_count": "объём допработы", "extra_variant": "вариант допработы",
 }

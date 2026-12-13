@@ -50,6 +50,7 @@ export function OrderWorkspace({ lead, onUpdate, onLogout, onReload, ref, onDesk
 }) {
   const order = lead.order;
   const approved = order?.confirmations.at(-1);
+  const extraScope = order?.extras?.filter((line) => line.code && line.code !== "oven_inside") ?? [];
   const offer = order?.offer;
   const assignment = order?.assignment;
   const check = lead.orderCheck;
@@ -160,6 +161,8 @@ export function OrderWorkspace({ lead, onUpdate, onLogout, onReload, ref, onDesk
       area: approved?.estimate.area ?? lead.fields.area?.value ?? "",
       windows: approved?.estimate.windows ?? offer?.estimate.windows ?? 0,
       ovens: approved?.estimate.oven?.count ?? offer?.estimate.oven?.count ?? 0,
+      extraCounts: Object.fromEntries((approved?.estimate.extras ?? offer?.estimate.extras ?? [])
+        .filter((line) => line.code && line.code !== "oven_inside").map((line) => [line.code, line.count])),
       total: approved?.estimate.total ?? offer?.estimate.total ?? lead.summary.quote?.total ?? 0,
       invoice: null,
     });
@@ -253,6 +256,8 @@ export function OrderWorkspace({ lead, onUpdate, onLogout, onReload, ref, onDesk
       {assignment ? <p className="muted">
         {kinds[assignment.kind]}, {assignment.area} м² · окон {assignment.windows} · задание {money(assignment.total)}.
         {!!assignment.ovens && ` Духовок: ${assignment.ovens}.`}
+        {extraScope.map((line) => line.code && !!assignment.extraCounts?.[line.code] &&
+          ` ${line.label}: ${assignment.extraCounts[line.code]} ${line.unit}.`)}
         {assignment.invoice == null ? " Сумма счёта пока не внесена." : ` Счёт ${money(assignment.invoice)}.`}
       </p> : <p className="muted">Задание ещё не передано.</p>}
       {check && <div className="order-check-result">
@@ -279,8 +284,15 @@ export function OrderWorkspace({ lead, onUpdate, onLogout, onReload, ref, onDesk
             value={draftAssignment.area} onChange={(event) => setDraftAssignment({ ...draftAssignment, area: event.target.value })} /></label>
           <label className="label"><span>Окон в задании</span><input type="number" min={0} max={30} required
             value={draftAssignment.windows} onChange={(event) => setDraftAssignment({ ...draftAssignment, windows: Number(event.target.value) })} /></label>
-          {lead.oven && <label className="label"><span>Духовок в задании</span><input type="number" min={0} max={10} required
+          {(lead.oven || lead.extras?.some((extra) => extra.code === "oven_inside")) && <label className="label"><span>Духовок в задании</span><input type="number" min={0} max={100} required
             value={draftAssignment.ovens ?? 0} onChange={(event) => setDraftAssignment({ ...draftAssignment, ovens: Number(event.target.value) })} /></label>}
+          {extraScope.map((line) => {
+            const code = line.code!;
+            return <label key={code} className="label"><span>{line.label} в задании</span><input type="number" min={0} max={100} required
+              value={draftAssignment.extraCounts?.[code] ?? 0} onChange={(event) => setDraftAssignment({
+                ...draftAssignment, extraCounts: { ...draftAssignment.extraCounts, [code]: Number(event.target.value) },
+              })} /></label>;
+          })}
           <label className="label"><span>Сумма в задании, ₽</span><input type="number" min={0} max={maxOrderRubles} step="0.01" required
             value={draftAssignment.total / 100} onChange={(event) => setDraftAssignment({ ...draftAssignment, total: Math.round(Number(event.target.value) * 100) })} /></label>
           <label className="label"><span>Сумма счёта, ₽</span><input ref={invoiceInput} type="number" min={0} max={maxOrderRubles} step="0.01"
@@ -297,6 +309,8 @@ export function OrderWorkspace({ lead, onUpdate, onLogout, onReload, ref, onDesk
         {deferred.booked ? ` Повторный визит назначен на ${readableDate(deferred.booked)}.`
           : deferred.reminder ? ` Клиент согласился на напоминание ${readableDate(deferred.reminder)}.` : " Согласие на напоминание отсутствует."}</p>}
       {deferred.oven && <p className="muted">Мытьё духовки изнутри · {deferred.oven.count} шт.</p>}
+      {deferred.extras?.filter((line) => line.code !== "oven_inside").map((line) =>
+        <p key={line.code} className="muted">{line.label} · {line.count} {line.unit}</p>)}
       {canEdit && deferred.reminder && !deferred.booked && !repeat &&
         <Button disabled={busy} onClick={() => void prepareRepeat()}>Подготовить повторное предложение</Button>}
       {repeat && <form onSubmit={(event) => {

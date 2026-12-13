@@ -236,18 +236,30 @@ func (a *App) analyze(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) extractFields(ctx context.Context, service Service, text, date string) (string, Fields) {
+	mode, fields, _ := a.extractIntake(ctx, service, text, date, nil)
+	return mode, fields
+}
+
+func (a *App) extractIntake(ctx context.Context, service Service, text, date string, rules map[string]PricingRule) (string, Fields, []workCandidate) {
 	mode := "rules"
 	fields := validatedCandidates(service, ruleExtraction(service, text, date), text, date, "rules")
 	if a.ai != nil {
 		select {
 		case a.aiSlots <- struct{}{}:
-			result, err := a.ai.Extract(ctx, service, withoutContacts(text), date)
+			var result []Candidate
+			var works []workCandidate
+			var err error
+			if polza, ok := a.ai.(Polza); ok && rules != nil {
+				result, works, err = polza.extractIntake(ctx, service, withoutContacts(text), date, rules)
+			} else {
+				result, err = a.ai.Extract(ctx, service, withoutContacts(text), date)
+			}
 			<-a.aiSlots
 			if err == nil {
 				model := validatedCandidates(service, result, text, date, "model")
-				if len(model) > 0 {
+				if len(model) > 0 || len(works) > 0 {
 					maps.Copy(fields, model)
-					return "polza", fields
+					return "polza", fields, works
 				}
 			} else {
 				a.logger.Warn("Polza extraction fell back to rules", "error", err)
@@ -256,7 +268,7 @@ func (a *App) extractFields(ctx context.Context, service Service, text, date str
 		}
 		mode = "fallback"
 	}
-	return mode, fields
+	return mode, fields, nil
 }
 
 type leadReceipt struct {

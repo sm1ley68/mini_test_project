@@ -19,14 +19,22 @@ func describeOrderRequest(analysis *Analysis) {
 		analysis.WindowChoiceNeeded = !analysis.WindowCountNeeded &&
 			analysis.Intent.RequiredWindows == analysis.Intent.Windows && !allRequired.MatchString(analysis.Text)
 	}
+	covered := func(citation string) bool {
+		for _, work := range analysis.extraWorks() {
+			if containsWorkPhrase(work.Evidence, citation) || strings.Contains(citation, work.Evidence) {
+				return true
+			}
+		}
+		return false
+	}
 	for _, match := range unsupportedCleaning.FindAllStringSubmatch(analysis.Text, -1) {
-		if analysis.Oven == nil || !strings.HasPrefix(strings.ToLower(match[1]), "духовк") {
+		if !covered(match[1]) {
 			analysis.Unpriced = match[1]
 			return
 		}
 	}
 	for _, extra := range extraCleaning.FindAllString(analysis.Text, -1) {
-		if !windowMention.MatchString(extra) && (analysis.Oven == nil || !strings.Contains(analysis.Oven.Evidence, strings.TrimSpace(extra))) {
+		if !windowMention.MatchString(extra) && !covered(strings.TrimSpace(extra)) {
 			analysis.Unpriced = extra
 			return
 		}
@@ -97,9 +105,11 @@ func makeAutomaticOffer(lead *Lead, draft Analysis, input *OrderIntent, choice s
 	}
 	lead.Order.Intent, lead.Order.Selection = intent, choice
 	lead.Order.Oven = decision.Oven
+	lead.Order.Extras = decision.Extras
 	lead.Order.Offer = createOffer(1, *estimate, intent, now)
 	lead.Order.Offer.Automatic = true
 	lead.Order.Offer.RequestedOven = decision.Oven
+	lead.Order.Offer.RequestedExtras = decision.Extras
 	lead.Events = append(lead.Events, Event{At: now, Action: "auto_estimate"})
 	return nil
 }
