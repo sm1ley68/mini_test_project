@@ -27,6 +27,7 @@ type App struct {
 	ai            Extractor
 	crm           *crmClient
 	demo          bool
+	demoAccess    bool
 	location      *time.Location
 	password      [32]byte
 	sessionKey    []byte
@@ -515,6 +516,21 @@ func (a *App) putService(w http.ResponseWriter, r *http.Request) {
 
 const sessionCookie = "intake_session"
 
+func (a *App) localDemoRequest(r *http.Request) bool {
+	if !a.demoAccess {
+		return false
+	}
+	host, _, err := net.SplitHostPort(r.Host)
+	if err != nil {
+		host = strings.Trim(r.Host, "[]")
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 func (a *App) sign(value string) string {
 	mac := hmac.New(sha256.New, a.sessionKey)
 	mac.Write([]byte(value))
@@ -543,6 +559,10 @@ func (a *App) setCookie(w http.ResponseWriter, value string, maxAge int) {
 }
 
 func (a *App) login(w http.ResponseWriter, r *http.Request) {
+	if a.demoAccess {
+		problem(w, http.StatusForbidden, "Откройте кабинет по локальному адресу демо.")
+		return
+	}
 	var input struct {
 		Password string `json:"password"`
 	}
@@ -570,12 +590,13 @@ func (a *App) logout(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (a *App) session(w http.ResponseWriter, r *http.Request) {
-	respond(w, http.StatusOK, map[string]bool{"authenticated": a.signedIn(r)})
+	demo := a.localDemoRequest(r)
+	respond(w, http.StatusOK, map[string]bool{"authenticated": demo || a.signedIn(r), "demoAccess": demo})
 }
 
 func (a *App) manager(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !a.signedIn(r) {
+		if !a.localDemoRequest(r) && !a.signedIn(r) {
 			problem(w, http.StatusUnauthorized, "Войдите в кабинет менеджера.")
 			return
 		}

@@ -36,7 +36,11 @@ func main() {
 
 func run(log *slog.Logger) error {
 	password := os.Getenv("MANAGER_PASSWORD")
-	if len(password) < 10 {
+	demoAccess := os.Getenv("DEMO_NO_AUTH") == "true" && password == ""
+	if demoAccess && (os.Getenv("CRM_MCP_DEMO") != "true" || os.Getenv("CRM_MCP_URL") != "") {
+		return errors.New("DEMO_NO_AUTH requires the local demo CRM")
+	}
+	if !demoAccess && len(password) < 10 {
 		return errors.New("MANAGER_PASSWORD must contain at least 10 characters")
 	}
 	dsn := os.Getenv("DATABASE_URL")
@@ -68,7 +72,10 @@ func run(log *slog.Logger) error {
 
 	app := &App{
 		store: store, location: location, password: sha256.Sum256([]byte(password)), sessionKey: secret[:],
-		secureCookies: os.Getenv("SECURE_COOKIES") == "true", logger: log, aiSlots: make(chan struct{}, 4),
+		demoAccess: demoAccess, secureCookies: os.Getenv("SECURE_COOKIES") == "true", logger: log, aiSlots: make(chan struct{}, 4),
+	}
+	if demoAccess {
+		log.Info("Passwordless manager access enabled for the local demo")
 	}
 	if endpoint := os.Getenv("CRM_MCP_URL"); endpoint != "" {
 		target, err := url.Parse(endpoint)

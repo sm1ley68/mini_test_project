@@ -24,7 +24,8 @@ services:
       PGPASSWORD: ${POSTGRES_PASSWORD:-intake-local-db}
       PGSSLMODE: disable
       LISTEN_ADDR: 0.0.0.0:8766
-      MANAGER_PASSWORD: ${MANAGER_PASSWORD:-vhodjashie-demo}
+      DEMO_NO_AUTH: ${DEMO_NO_AUTH:-true}
+      MANAGER_PASSWORD: ${MANAGER_PASSWORD:-}
       SESSION_SECRET: ${SESSION_SECRET:-}
       POLZA_API_KEY: ${POLZA_API_KEY:-}
       POLZA_MODEL: ${POLZA_MODEL:-anthropic/claude-haiku-5.5}
@@ -36,6 +37,11 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8766/api/health"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
 
 volumes:
   pgdata:

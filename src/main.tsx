@@ -26,6 +26,7 @@ const estimateToken = path.startsWith("/estimate/") ? path.split("/")[2] : "";
 function App() {
   const [catalog, setCatalog] = useState<Services>();
   const [authenticated, setAuthenticated] = useState<boolean>();
+  const [demoAccess, setDemoAccess] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [revision, setRevision] = useState(0);
@@ -43,8 +44,8 @@ function App() {
   useEffect(() => {
     if (!isStaff) return;
     let alive = true;
-    api<{ authenticated: boolean }>("/session").then((response) => {
-      if (alive) { setAuthenticated(response.authenticated); setError(""); }
+    api<{ authenticated: boolean; demoAccess: boolean }>("/session").then((response) => {
+      if (alive) { setAuthenticated(response.authenticated); setDemoAccess(response.demoAccess); setError(""); }
     }).catch((reason) => { if (alive) setError(message(reason)); });
     return () => { alive = false; };
   }, [revision]);
@@ -74,8 +75,8 @@ function App() {
         {isStaff && authenticated && <a className="tab" href="/schedule" aria-current={isSchedule ? "page" : undefined}>Расписание</a>}
         {isStaff && authenticated && <a className="tab" href="/automation" aria-current={isAutomation ? "page" : undefined}>Автоматизация</a>}
         {isStaff && authenticated && <a className="tab" href="/settings" aria-current={isSettings ? "page" : undefined}>Настройки</a>}
-        {isStaff && authenticated ? <button className="tab" type="button" onClick={() => void logout()}>Выйти</button>
-          : !isStaff && <a className="tab" href="/manager">Кабинет менеджера</a>}
+        {isStaff && authenticated && !demoAccess && <button className="tab" type="button" onClick={() => void logout()}>Выйти</button>}
+        {!isStaff && <a className="tab" href="/manager">Кабинет менеджера</a>}
       </nav>
     </div></header>
     <main id="main" className={isManager && authenticated ? "shell shell-workspace" : "shell"}>
