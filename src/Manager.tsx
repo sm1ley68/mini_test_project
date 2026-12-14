@@ -1,13 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { api, ApiError, display, leadNumber, message, money, timestamp, type Lead, type LeadAction, type AuditRow } from "./api";
+import { api, ApiError, display, leadNumber, message, money, timestamp, type Lead, type LeadAction, type AuditRow, type Reminder } from "./api";
 import { Alert, Button, FieldInput, Price, origin } from "./components";
 import { AuditReport, OrderWorkspace, type OrderWorkspaceActions } from "./OrderWorkspace";
-import { ManagerVisit } from "./VisitBooking";
+import { visitDates, VisitPicker } from "./VisitBooking";
 import { motionAllowed, settle, SmoothRegion, UpdateIndicator } from "./motion";
 
-type Filter = "all" | "ready" | "review" | "waiting" | "approved" | "accepted" | "closed";
+type Filter = "all" | "ready" | "review" | "waiting" | "approved" | "booked" | "accepted" | "closed";
 const filters: Record<Filter, string> = {
-  all: "Все", review: "Нужно решение", waiting: "Ждут клиента", approved: "Смета согласована",
+  all: "Все", review: "Нужно решение", waiting: "Ждут клиента", approved: "Ждут записи", booked: "Выезд назначен",
   ready: "Готовы", accepted: "В работе", closed: "Закрыты",
 };
 const eventLabels: Record<Lead["events"][number]["action"], string> = {
@@ -31,6 +31,9 @@ const workflow = {
   invoice: { label: "Расхождение в счёте", tone: "wait", filter: "review" },
   approval: { label: "Ждёт подтверждения сметы", tone: "waiting", filter: "waiting" },
   approved: { label: "Смета согласована", tone: "good", filter: "approved" },
+  awaitingVisit: { label: "Ждёт выбора времени", tone: "waiting", filter: "approved" },
+  booked: { label: "Выезд назначен", tone: "good", filter: "booked" },
+  visitAttention: { label: "Нужно подобрать время", tone: "wait", filter: "review" },
   answer: { label: "Ждёт ответа", tone: "waiting", filter: "waiting" },
   missing: { label: "Нужно уточнить данные", tone: "wait", filter: "review" },
   decision: { label: "Нужно решение", tone: "wait", filter: "review" },
@@ -43,6 +46,9 @@ function workflowState(lead: Lead): keyof typeof workflow {
   if (lead.status === "closed") return "closed";
   if (lead.orderCheck?.assignmentMismatch) return "assignment";
   if (lead.orderCheck?.invoiceDelta) return "invoice";
+  if (lead.visitState) {
+    return { awaiting: "awaitingVisit", booked: "booked", attention: "visitAttention" }[lead.visitState.status] as keyof typeof workflow;
+  }
   const revision = lead.order?.offer?.revision;
   if (revision !== undefined) return lead.order?.confirmations.at(-1)?.revision === revision ? "approved" : "approval";
   if (lead.orderPlan?.overBy && !lead.orderPlan.fit) return "budget";
@@ -104,6 +110,7 @@ export function Login({ onLogin }: { onLogin: () => void }) {
 
 export function Manager({ onLogout }: { onLogout: () => void }) {
   const [leads, setLeads] = useState<Lead[]>();
+  const [reminders, setReminders] = useState<Reminder[]>([]);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState(leadFromURL);
   const [opened, setOpened] = useState(leadFromURL);
@@ -206,7 +213,13 @@ export function Manager({ onLogout }: { onLogout: () => void }) {
       }
     }
     void refresh();
-    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 5000);
+    function refreshReminders() {
+      void api<Reminder[]>("/manager/reminders").then((items) => { if (active) setReminders(items); }).catch(() => {});
+    }
+    refreshReminders();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) { void refresh(); refreshReminders(); }
+    }, 5000);
     return () => { active = false; window.clearInterval(timer); };
   }, [onLogout, paused, revision]);
 
@@ -220,6 +233,10 @@ export function Manager({ onLogout }: { onLogout: () => void }) {
   const current = opened
     ? visible.find((lead) => lead.id === opened)
     : shown.find((lead) => lead.id === selected) ?? shown[0];
+  useEffect(() => {
+    if (current?.id !== leadFromURL() || location.hash !== "#deferred-work") return;
+    document.getElementById("deferred-work")?.scrollIntoView({ block: "start" });
+  }, [current?.id]);
   const readyAtIntake = all.filter((lead) => lead.readyAtIntake).length;
   const clarifications = all.reduce((sum, lead) => sum + lead.clarifications, 0);
   const autoConfirmed = all.filter((lead) => lead.autoConfirmed).length;
@@ -290,6 +307,15 @@ export function Manager({ onLogout }: { onLogout: () => void }) {
       {auditing && <UpdateIndicator>Сверяем заказы перед выездом…</UpdateIndicator>}
       {audit && <AuditReport rows={audit} onChoose={(id) => void chooseAudit(id)} />}
     </SmoothRegion>
+    <details className="panel reminder-queue">
+      <summary>Напоминания об отложенных работах <strong>{reminders.length}</strong></summary>
+      {reminders.length ? <ul>
+        {reminders.map((item) => <li key={item.id}>
+          <a href={`/manager?lead=${encodeURIComponent(item.id)}#deferred-work`}>{leadNumber(item.number)} · {item.customer}</a>
+          <time dateTime={item.date}>{item.date.split("-").reverse().join(".")}</time>
+        </li>)}
+      </ul> : <p className="muted">На сегодня и предыдущие дни задач нет.</p>}
+    </details>
     <div className="manager-grid">
       <section className="panel queue" aria-label="Список заявок">
         <div className="queue-head">
@@ -384,6 +410,7 @@ function LeadDetail({ lead, onUpdate, onEdit, onLogout, onReload }: {
   const [notice, setNotice] = useState("");
   const [clipboard, setClipboard] = useState("");
   const [deskTab, setDeskTab] = useState<DeskTab>("actions");
+  const [showVisit, setShowVisit] = useState(false);
   const orderActions = useRef<OrderWorkspaceActions>(null);
   function chooseDeskTab(tab: DeskTab) {
     if (tab === deskTab) return;
@@ -506,9 +533,11 @@ function LeadDetail({ lead, onUpdate, onEdit, onLogout, onReload }: {
       const url = new URL("/estimate/" + offer.token, location.origin);
       void copyText(url.href, "Ссылка на смету скопирована.");
     } };
-  } else if (state === "approved") {
-    actionTitle = "Проверьте запись на выезд";
+  } else if (state === "approved" || state === "awaitingVisit" || state === "booked" || state === "visitAttention") {
+    actionTitle = state === "booked" ? "Время выезда согласовано" : "Согласуйте время выезда";
     actionText = lead.autoConfirmed ? "Клиент подтвердил цену самостоятельно." : "Клиент подтвердил состав и стоимость.";
+    if (lead.visitState?.reason) actionText = lead.visitState.reason;
+    primary = { label: showVisit ? "Свернуть запись" : lead.visitState?.booking ? "Управлять записью" : "Подобрать время", run: () => setShowVisit(!showVisit) };
   } else if (state === "decision" && lead.service.policy !== "diagnosis") {
     actionTitle = "Подготовьте предложение для клиента";
     actionText = lead.managerReason ?? "";
@@ -549,7 +578,10 @@ function LeadDetail({ lead, onUpdate, onEdit, onLogout, onReload }: {
                 <div><dt>Полный заказ</dt><dd>{money(plan.full.total)}</dd></div>
                 <div><dt>Сверх бюджета</dt><dd>+{money(plan.overBy)}</dd></div>
               </dl>}
-              {approved && <ManagerVisit id={lead.id} />}
+              {lead.visitState?.booking && <p className="desk-booking">
+                <strong>{lead.visitState.status === "attention" ? "Предыдущее время" : "Выезд забронирован"}</strong><br />
+                {visitDates(lead.visitState.booking, lead.visitState.timeZone)} · {lead.visitState.booking.slot.crew}
+              </p>}
               {audit?.status === "mismatch" && <p className="desk-delta">
                 {audit.windowDelta !== 0 && <span>{audit.windowDelta > 0 ? "+" : ""}{audit.windowDelta} окна</span>}
                 {audit.totalDelta !== 0 && <span>{audit.totalDelta > 0 ? "+" : ""}{money(audit.totalDelta)} по заданию</span>}
@@ -559,7 +591,14 @@ function LeadDetail({ lead, onUpdate, onEdit, onLogout, onReload }: {
                 <Button kind="primary" disabled={busy} onClick={primary.run}>{primary.label}</Button>
               </div>}
               {audit?.status === "mismatch" && <a className="desk-link" href="#dispatch">К заданию бригады</a>}
+              {approved && (state === "assignment" || state === "invoice" || state === "approval") &&
+                <a className="desk-link" href="#visit-manager" onClick={() => setShowVisit(true)}>Управлять записью</a>}
             </div>
+            {showVisit && <div id="visit-manager" className="desk-visit">
+              <VisitPicker key={offer?.revision} managerPath={`/manager/leads/${lead.id}/visit`} onChange={() => {
+                void api<Lead>(`/manager/leads/${lead.id}`).then(onUpdate).catch(onReload);
+              }} />
+            </div>}
             {lead.service.id === "cleaning" && state !== "budget" && <div className="desk-card is-estimate">
               <div className="desk-card-head">
                 <h3>{shownApproval ? "Подтверждённая смета" : estimate ? "Смета на согласовании" : "Смета и сверка"}</h3>

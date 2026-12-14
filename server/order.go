@@ -77,10 +77,15 @@ type DeferredWork struct {
 }
 
 type RepeatBooking struct {
-	Windows int       `json:"windows"`
-	Rate    int64     `json:"rate"`
-	Day     string    `json:"day"`
-	At      time.Time `json:"at"`
+	Windows   int           `json:"windows"`
+	Rate      int64         `json:"rate"`
+	Day       string        `json:"day"`
+	At        time.Time     `json:"at"`
+	OrderID   string        `json:"orderId,omitempty"`
+	Visit     *visitBooking `json:"visit,omitempty"`
+	Extras    []*ExtraLine  `json:"extras,omitempty"`
+	Total     int64         `json:"total,omitempty"`
+	Cancelled bool          `json:"cancelled,omitempty"`
 }
 
 type Order struct {
@@ -235,7 +240,9 @@ func submittedOrder(service Service, fields Fields, intent *OrderIntent, selecti
 func (order *Order) bookedWindows() int {
 	count := 0
 	for _, booking := range order.Bookings {
-		count += booking.Windows
+		if !booking.Cancelled {
+			count += booking.Windows
+		}
 	}
 	return count
 }
@@ -334,9 +341,10 @@ func (order *Order) confirm(reminder, today string, now time.Time) error {
 	if deferred < 0 {
 		return errors.New("Состав изменился после повторной записи. Запросите актуальную смету.")
 	}
+	deferredOven, extraDeferred := order.remainingExtras()
 	if reminder != "" {
 		valid, ok := normalize(Field{Kind: "date"}, reminder, today)
-		if !ok || valid == "" || deferred == 0 {
+		if !ok || valid == "" || (deferred == 0 && deferredOven == nil && len(extraDeferred) == 0) {
 			return errors.New("Укажите дату напоминания для оставшихся работ.")
 		}
 	}
@@ -346,15 +354,29 @@ func (order *Order) confirm(reminder, today string, now time.Time) error {
 		order.Assignment = assignmentFrom(&c, nil, now)
 	}
 	order.Deferred = nil
-	var deferredOven *OvenLine
-	if offer.Estimate.Oven == nil {
-		deferredOven = offer.RequestedOven
-	}
-	extraDeferred := deferredExtras(offer.RequestedExtras, offer.Estimate.Extras)
 	if deferred > 0 || deferredOven != nil || len(extraDeferred) > 0 {
 		order.Deferred = &DeferredWork{Windows: deferred, Reminder: reminder, Oven: deferredOven, Extras: extraDeferred}
 	}
 	return nil
+}
+
+func (order *Order) remainingExtras() (*OvenLine, []*ExtraLine) {
+	offer := order.Offer
+	extras := deferredExtras(offer.RequestedExtras, offer.Estimate.Extras)
+	var oven *OvenLine
+	if offer.Estimate.Oven == nil {
+		oven = offer.RequestedOven
+	}
+	for _, booking := range order.Bookings {
+		if booking.Cancelled {
+			continue
+		}
+		extras = deferredExtras(extras, booking.Extras)
+		if findExtra(booking.Extras, ovenCode) != nil {
+			oven = nil
+		}
+	}
+	return oven, extras
 }
 
 var budgetHint = regexp.MustCompile(`(?i)(?:бюджет\s*(?:до|[:—-]|не более)?|не больше|не более|уложиться\s+в)\s*([0-9][0-9 \x{00a0}\x{202f}]*)\s*(тыс(?:\.|яч[аи]?)?)?`)

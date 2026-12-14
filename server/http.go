@@ -100,6 +100,10 @@ func (a *App) routes(frontend http.Handler) http.Handler {
 	mux.HandleFunc("GET /api/manager/leads", a.manager(a.listLeads))
 	mux.HandleFunc("GET /api/manager/leads/{id}", a.manager(a.orderLead))
 	mux.HandleFunc("GET /api/manager/leads/{id}/visit", a.manager(a.managerVisit))
+	mux.HandleFunc("POST /api/manager/leads/{id}/visit", a.manager(a.changeManagerVisit))
+	mux.HandleFunc("GET /api/manager/leads/{id}/{kind}/visit", a.manager(a.managerVisit))
+	mux.HandleFunc("POST /api/manager/leads/{id}/{kind}/visit", a.manager(a.changeManagerVisit))
+	mux.HandleFunc("GET /api/manager/reminders", a.manager(a.listReminders))
 	mux.HandleFunc("POST /api/manager/leads/{id}/order", a.manager(a.changeOrder))
 	mux.HandleFunc("POST /api/manager/leads/{id}/budget", a.manager(a.managerBudget))
 	mux.HandleFunc("GET /api/manager/leads/{id}/repeat", a.manager(a.repeatPreview))
@@ -344,6 +348,10 @@ func (a *App) listLeads(w http.ResponseWriter, r *http.Request) {
 		a.storeError(w, err)
 		return
 	}
+	if err = a.attachVisitStates(r.Context(), leads); err != nil {
+		a.storeError(w, err)
+		return
+	}
 	respond(w, http.StatusOK, leads)
 }
 
@@ -361,7 +369,14 @@ func (a *App) patchLead(w http.ResponseWriter, r *http.Request) {
 		a.storeError(w, notFound)
 		return
 	}
-	lead, err := a.store.lead(r.Context(), id)
+	ctx := r.Context()
+	tx, err := a.store.db.Begin(ctx)
+	if err != nil {
+		a.storeError(w, err)
+		return
+	}
+	defer tx.Rollback(ctx)
+	lead, err := readLead(tx.QueryRow(ctx, "SELECT "+leadColumns+" FROM leads WHERE id=$1 FOR UPDATE", id))
 	if err != nil {
 		a.storeError(w, err)
 		return
@@ -370,16 +385,30 @@ func (a *App) patchLead(w http.ResponseWriter, r *http.Request) {
 		a.storeError(w, conflict)
 		return
 	}
+	if input.Action == "close" {
+		if err = a.checkCloseVisit(ctx, tx, lead); err != nil {
+			if errors.Is(err, errActiveVisit) || errors.Is(err, errActiveRepeat) {
+				problem(w, http.StatusConflict, err.Error())
+			} else {
+				a.crmUnavailable(w, getBookingTool)
+			}
+			return
+		}
+	}
 	if err := updateLead(&lead, input.Action, input.Values); err != nil {
 		problem(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	lead, err = a.store.updateLead(r.Context(), lead)
+	lead, err = updateStoredLead(ctx, tx, lead)
 	if err != nil {
 		a.storeError(w, err)
 		return
 	}
-	respond(w, http.StatusOK, lead)
+	if err = tx.Commit(ctx); err != nil {
+		a.storeError(w, err)
+		return
+	}
+	a.respondManagerLead(w, r, lead)
 }
 
 func updateLead(lead *Lead, action string, values map[string]string) error {

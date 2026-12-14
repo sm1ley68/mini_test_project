@@ -100,29 +100,30 @@ type Event struct {
 }
 
 type Lead struct {
-	ID             string      `json:"id"`
-	Number         int64       `json:"number"`
-	Service        Service     `json:"service"`
-	Text           string      `json:"text"`
-	Fields         Fields      `json:"fields"`
-	Customer       string      `json:"customer"`
-	Contact        string      `json:"contact"`
-	Status         string      `json:"status"`
-	Version        int         `json:"version"`
-	Date           string      `json:"date"`
-	Created        time.Time   `json:"created"`
-	Mode           string      `json:"mode"`
-	ReadyAtIntake  bool        `json:"readyAtIntake"`
-	Clarifications int         `json:"clarifications"`
-	Events         []Event     `json:"events"`
-	Summary        Summary     `json:"summary"`
-	Order          *Order      `json:"order,omitempty"`
-	OrderCheck     *OrderAudit `json:"orderCheck,omitempty"`
-	OrderPlan      *BudgetPlan `json:"orderPlan,omitempty"`
-	ManagerReason  string      `json:"managerReason,omitempty"`
-	Oven           *OvenWork   `json:"oven,omitempty"`
-	Extras         []ExtraWork `json:"extras,omitempty"`
-	AutoConfirmed  bool        `json:"autoConfirmed,omitempty"`
+	ID             string          `json:"id"`
+	Number         int64           `json:"number"`
+	Service        Service         `json:"service"`
+	Text           string          `json:"text"`
+	Fields         Fields          `json:"fields"`
+	Customer       string          `json:"customer"`
+	Contact        string          `json:"contact"`
+	Status         string          `json:"status"`
+	Version        int             `json:"version"`
+	Date           string          `json:"date"`
+	Created        time.Time       `json:"created"`
+	Mode           string          `json:"mode"`
+	ReadyAtIntake  bool            `json:"readyAtIntake"`
+	Clarifications int             `json:"clarifications"`
+	Events         []Event         `json:"events"`
+	Summary        Summary         `json:"summary"`
+	Order          *Order          `json:"order,omitempty"`
+	OrderCheck     *OrderAudit     `json:"orderCheck,omitempty"`
+	OrderPlan      *BudgetPlan     `json:"orderPlan,omitempty"`
+	ManagerReason  string          `json:"managerReason,omitempty"`
+	Oven           *OvenWork       `json:"oven,omitempty"`
+	Extras         []ExtraWork     `json:"extras,omitempty"`
+	AutoConfirmed  bool            `json:"autoConfirmed,omitempty"`
+	VisitState     *leadVisitState `json:"visitState,omitempty"`
 }
 
 var areaPattern = regexp.MustCompile(`^[0-9]+([.,][0-9]{1,2})?$`)

@@ -60,6 +60,7 @@ export type Lead = Analysis & {
   oven?: { kind?: string; count?: number; evidence: string };
   extras?: { code: string; label: string; variant?: string; count?: number; evidence: string }[];
   autoConfirmed?: boolean;
+  visitState?: { status: "awaiting" | "booked" | "attention"; reason?: string; booking?: VisitBooking; timeZone: string };
 };
 
 export type Services = { services: Service[]; today: string };
@@ -125,7 +126,8 @@ export type Assignment = {
   ovens?: number; extraCounts?: Record<string, number>; revision?: number; at?: string;
 };
 export type DeferredWork = { windows: number; reminder?: string; booked?: string; oven?: OvenLine; extras?: ExtraLine[] };
-export type RepeatBooking = { windows: number; rate: number; day: string; at: string };
+export type RepeatBooking = { windows: number; rate: number; day: string; at: string; orderId?: string;
+  visit?: VisitBooking; total?: number; extras?: ExtraLine[]; cancelled?: boolean };
 
 export type Order = {
   intent: OrderIntent; selection?: Option; offer?: Offer; confirmations: Confirmation[];
@@ -142,12 +144,14 @@ export type AuditRow = { id: string; number: number; customer: string; audit: Au
 export type EstimateView = {
   number: number; revision: number; estimate: Estimate; remaining: number; budget: number;
   today: string; expires: string; state: "pending" | "confirmed" | "expired"; reminder?: string; deferredOvens?: number; deferredExtras?: ExtraLine[];
+  repeatDate?: string;
 };
 
-export type RepeatPreview = { windows: number; rate: number; total: number; today: string };
+export type RepeatPreview = { windows: number; rate: number; total: number; today: string; extras?: ExtraLine[]; crm: boolean };
+export type Reminder = { id: string; number: number; customer: string; date: string };
 
 export type VisitSlot = { id: string; start: string; end: string; crew: string };
-export type VisitBooking = { id: string; slot: VisitSlot };
+export type VisitBooking = { id: string; slot: VisitSlot; revision?: number };
 export type VisitView = {
   enabled: boolean;
   today?: string;
@@ -158,11 +162,14 @@ export type VisitView = {
   booking?: VisitBooking;
   durationMinutes?: number;
   unsupported?: boolean;
+  recheck?: boolean;
+  moveBlocked?: boolean;
+  reason?: string;
 };
 export type CrewLoad = {
   day: string; crew: string; visits: number; workMinutes: number; travelMinutes: number; capacityMinutes: number;
 };
 export type Schedule = VisitView & {
-  entries: { slot: VisitSlot; state: string; number?: number; orderId?: string }[];
+  entries: { slot: VisitSlot; state: string; number?: number; orderId?: string; repeat?: boolean }[];
   loads?: CrewLoad[];
 };

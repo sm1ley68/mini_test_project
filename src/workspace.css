@@ -28,6 +28,13 @@
 }
 .shell-workspace { padding-top: clamp(16px, 2vw, 28px); }
 .journal { min-width: 0; }
+.reminder-queue { margin: 0 0 12px; padding: 10px 14px; }
+.reminder-queue summary { cursor: pointer; font-size: .88rem; font-weight: 690; }
+.reminder-queue strong { margin-inline-start: 5px; background: var(--mint); border-radius: 6px; padding: 3px 7px; }
+.reminder-queue li { display: flex; justify-content: space-between; gap: 8px; padding: 7px 0; }
+.reminder-queue ul { padding: 0; margin: 10px 0 0; }
+.reminder-queue time, .reminder-queue p { color: var(--muted); font-size: .82rem; }
+.reminder-queue p { margin: 10px 0 0; }
 .page-head.journal-head { margin-bottom: 16px; }
 .journal-head h1 { font-size: clamp(1.95rem, 3.4vw, 3.15rem); margin: 0; }
 .journal-head .controls { margin-top: 0; }
@@ -228,7 +235,7 @@
 @media (max-width: 760px) {
   .manager-grid { grid-template-columns: minmax(0, 1fr); }
   .journal:not([data-detail="true"]) .lead-stage,
-  .journal[data-detail="true"] :is(.journal-head, .queue, .journal-audit, .journal-summary, .detail-head) { display: none; }
+  .journal[data-detail="true"] :is(.journal-head, .queue, .journal-audit, .journal-summary, .reminder-queue, .detail-head) { display: none; }
   .mobile-order-top { display: block; margin-bottom: 13px; }
   .mobile-order-top > .button { margin: -4px 0 7px -9px; }
   .mobile-order-top .context { margin: 0 0 5px; }
@@ -323,7 +330,18 @@ form > .agent-message { margin-bottom: 13px; }
 }
 .visit-panel h3 { margin: 0 0 10px; }
 .visit-panel > p { margin: 0; }
-.visit-panel > .visit-duration { margin-bottom: 12px; color: var(--muted); font-size: .9rem; }
+.visit-options .visit-duration { margin-bottom: 12px; color: var(--muted); font-size: .9rem; }
+.visit-panel .visit-confirmed { margin: 0; }
+.visit-panel .visit-confirmed h3, .visit-panel .visit-confirmed p { margin: 0; }
+.visit-options:not(:first-child) { margin-top: 14px; }
+.visit-panel .visit-explanation, .visit-cancel p { margin: 9px 0; font-size: .88rem; }
+.visit-cancel .button + .button { margin-inline-start: 4px; }
+.desk-visit .visit-panel { background: var(--paper); color: var(--ink); }
+.desk-visit .button.text { color: var(--green-dark); }
+.desk-visit .button.text:hover { background: var(--mint); }
+.desk-card .desk-booking { margin-top: 8px; }
+.repeat-offer { margin-top: 10px; }
+.repeat-offer > p { margin: 4px 0; }
 .visit-date { width: min(100%, 220px); margin-bottom: 12px; }
 .visit-days { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .visit-days button { min-height: 44px; }

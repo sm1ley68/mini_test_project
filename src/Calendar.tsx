@@ -88,10 +88,11 @@ export function Calendar() {
             </div>;
           })}
           {(groups.get(day) ?? []).length === 0 && <p className="muted">Выездов нет</p>}
-          {(groups.get(day) ?? []).map(({ slot, state, number, orderId }) => <article key={slot.id} className="calendar-slot">
+          {(groups.get(day) ?? []).map(({ slot, state, number, orderId, repeat }) => <article key={slot.id} className="calendar-slot">
             <div className="calendar-slot-time">
               <strong>{visitHours(slot.start, slot.end, zone)}</strong>
               <span>{slot.crew}</span>
+              {repeat && <span>Повторный выезд</span>}
             </div>
             {number && orderId ? <a className="calendar-link" href={`/manager?lead=${encodeURIComponent(orderId)}`}>
               Заявка {leadNumber(number)}

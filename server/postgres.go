@@ -206,8 +206,12 @@ func (s *Store) leads(ctx context.Context) ([]Lead, error) {
 }
 
 func (s *Store) updateLead(ctx context.Context, lead Lead) (Lead, error) {
-	lead.OrderCheck, lead.OrderPlan = nil, nil
-	next, err := readLead(s.db.QueryRow(ctx,
+	return updateStoredLead(ctx, s.db, lead)
+}
+
+func updateStoredLead(ctx context.Context, db queryDB, lead Lead) (Lead, error) {
+	lead.OrderCheck, lead.OrderPlan, lead.VisitState = nil, nil, nil
+	next, err := readLead(db.QueryRow(ctx,
 		"UPDATE leads SET version=version+1,payload=$1 WHERE id=$2 AND version=$3 RETURNING "+leadColumns,
 		lead, lead.ID, lead.Version))
 	if errors.Is(err, notFound) {

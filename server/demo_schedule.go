@@ -31,7 +31,17 @@ type demoStop struct {
 
 func demoWorkMinutes(work visitWork) int {
 	area, ok := areaHundredths(work.Area)
-	if !ok || work.Windows < 0 || work.Windows > 30 || work.OvenMinutes < 0 || work.OvenMinutes > 24000 || work.ExtraMinutes < 0 || work.ExtraMinutes > 240000 {
+	if work.Windows < 0 || work.Windows > 30 || work.OvenMinutes < 0 || work.OvenMinutes > 24000 || work.ExtraMinutes < 0 || work.ExtraMinutes > 240000 {
+		return 0
+	}
+	if work.Repeat {
+		minutes := work.Windows*20 + work.OvenMinutes + work.ExtraMinutes
+		if minutes == 0 {
+			return 0
+		}
+		return max(60, (minutes+14)/15*15)
+	}
+	if !ok {
 		return 0
 	}
 	var setup int

@@ -29,6 +29,8 @@ func startDemoCRM(store *Store, tz *time.Location) (*crmClient, *http.Server, er
 	mcp.AddTool(server, &mcp.Tool{Name: listSlotsTool, Description: "Find visits that fit the job duration, travel and crew workload."}, demo.options)
 	mcp.AddTool(server, &mcp.Tool{Name: getBookingTool, Description: "Find the visit by external order ID."}, demo.lookup)
 	mcp.AddTool(server, &mcp.Tool{Name: createVisitTool, Description: "Book a free crew slot once per external order ID."}, demo.book)
+	mcp.AddTool(server, &mcp.Tool{Name: moveVisitTool, Description: "Atomically replace a booking when the new slot fits."}, demo.move)
+	mcp.AddTool(server, &mcp.Tool{Name: cancelVisitTool, Description: "Release a future booking by its current ID."}, demo.cancel)
 	mcp.AddTool(server, &mcp.Tool{Name: listAgendaTool, Description: "Read scheduled visits and daily crew workload."}, demo.agenda)
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
@@ -63,9 +65,11 @@ func (d demoCRM) dates(span visitRange) (time.Time, time.Time, error) {
 
 type demoDays map[string]map[string][]demoStop
 
-func demoVisits(ctx context.Context, db queryDB, from, to time.Time) (demoDays, error) {
-	rows, err := db.Query(ctx, `SELECT booking, request->>'address', order_number, order_id::text
-		FROM demo_crm_visits WHERE starts_at >= $1 AND starts_at < $2 ORDER BY starts_at`, from, to.AddDate(0, 0, 1))
+func demoVisits(ctx context.Context, db queryDB, from, to time.Time, exclude string) (demoDays, error) {
+	rows, err := db.Query(ctx, `SELECT booking, request->>'address', order_number,
+		COALESCE(NULLIF(request->>'parentOrderId', ''), order_id::text), request ? 'parentOrderId'
+		FROM demo_crm_visits WHERE starts_at >= $1 AND starts_at < $2 AND order_id::text <> $3 ORDER BY starts_at`,
+		from, to.AddDate(0, 0, 1), exclude)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +79,7 @@ func demoVisits(ctx context.Context, db queryDB, from, to time.Time) (demoDays, 
 		var booking visitBooking
 		var address string
 		entry := agendaEntry{State: "booked"}
-		if err := rows.Scan(&booking, &address, &entry.Number, &entry.OrderID); err != nil {
+		if err := rows.Scan(&booking, &address, &entry.Number, &entry.OrderID, &entry.Repeat); err != nil {
 			return nil, err
 		}
 		entry.Slot = booking.Slot
@@ -94,7 +98,7 @@ func (d demoCRM) agenda(ctx context.Context, _ *mcp.CallToolRequest, span visitR
 	if err != nil {
 		return nil, agendaResult{}, err
 	}
-	booked, err := demoVisits(ctx, d.store.db, from, to)
+	booked, err := demoVisits(ctx, d.store.db, from, to, "")
 	if err != nil {
 		return nil, agendaResult{}, err
 	}
@@ -133,7 +137,7 @@ func (d demoCRM) options(ctx context.Context, _ *mcp.CallToolRequest, input visi
 	if err != nil {
 		return nil, result, err
 	}
-	booked, err := demoVisits(ctx, d.store.db, from, to)
+	booked, err := demoVisits(ctx, d.store.db, from, to, input.ExcludeOrderID)
 	if err != nil {
 		return nil, result, err
 	}
@@ -165,14 +169,75 @@ func (d demoCRM) lookup(ctx context.Context, _ *mcp.CallToolRequest, in visitLoo
 }
 
 func (d demoCRM) book(ctx context.Context, _ *mcp.CallToolRequest, in visitRequest) (*mcp.CallToolResult, visitResult, error) {
+	in.BookingID = ""
 	result, err := d.reserve(ctx, in)
 	return nil, result, err
 }
 
+func (d demoCRM) move(ctx context.Context, _ *mcp.CallToolRequest, in visitRequest) (*mcp.CallToolResult, visitResult, error) {
+	if in.BookingID == "" {
+		return nil, visitResult{Status: "changed"}, nil
+	}
+	result, err := d.reserve(ctx, in)
+	return nil, result, err
+}
+
+func lockCRMOrder(ctx context.Context, db visitDB, id string) error {
+	_, err := db.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", id)
+	return err
+}
+
+func (d demoCRM) cancel(ctx context.Context, _ *mcp.CallToolRequest, input visitCancel) (*mcp.CallToolResult, visitResult, error) {
+	tx, err := d.store.db.Begin(ctx)
+	if err != nil {
+		return nil, visitResult{}, err
+	}
+	defer tx.Rollback(ctx)
+	if err = lockCRMOrder(ctx, tx, input.OrderID); err != nil {
+		return nil, visitResult{}, err
+	}
+	current, err := demoBooking(ctx, tx, input.OrderID)
+	if err != nil {
+		return nil, visitResult{}, err
+	}
+	if current.Booking == nil {
+		return nil, current, nil
+	}
+	if current.Booking.ID != input.BookingID || !current.Booking.Slot.Start.After(time.Now()) {
+		return nil, visitResult{Status: "changed"}, nil
+	}
+	if _, err = tx.Exec(ctx, "DELETE FROM demo_crm_visits WHERE order_id=$1", input.OrderID); err != nil {
+		return nil, visitResult{}, err
+	}
+	return nil, visitResult{Status: "not_booked"}, tx.Commit(ctx)
+}
+
 func (d demoCRM) reserve(ctx context.Context, in visitRequest) (visitResult, error) {
-	existing, err := demoBooking(ctx, d.store.db, in.OrderID)
-	if err != nil || existing.Booking != nil {
-		return existing, err
+	tx, err := d.store.db.Begin(ctx)
+	if err != nil {
+		return visitResult{}, err
+	}
+	defer tx.Rollback(ctx)
+	if err = lockCRMOrder(ctx, tx, in.OrderID); err != nil {
+		return visitResult{}, err
+	}
+	existing, err := demoBooking(ctx, tx, in.OrderID)
+	if err != nil {
+		return visitResult{}, err
+	}
+	if in.BookingID == "" && existing.Booking != nil {
+		return existing, nil
+	}
+	if in.BookingID != "" {
+		if existing.Booking == nil || !existing.Booking.Slot.Start.After(time.Now()) {
+			return visitResult{Status: "changed"}, nil
+		}
+		if existing.Booking.ID != in.BookingID {
+			if existing.Booking.Slot.ID == in.SlotID && existing.Booking.Revision == in.Revision {
+				return existing, nil
+			}
+			return visitResult{Status: "changed"}, nil
+		}
 	}
 	minutes := demoWorkMinutes(in.Work)
 	if !demoSupports(minutes, in.Address) {
@@ -188,6 +253,12 @@ func (d demoCRM) reserve(ctx context.Context, in visitRequest) (visitResult, err
 	if err != nil || start.Minute()%30 != 0 || parts[0] > now.AddDate(0, 0, 29).Format(time.DateOnly) {
 		return unavailable, nil
 	}
+	if in.NotBefore != "" {
+		earliest, err := time.Parse(time.RFC3339Nano, in.NotBefore)
+		if err != nil || start.Before(earliest) {
+			return unavailable, nil
+		}
+	}
 	var crew demoCrew
 	for _, option := range demoCrews {
 		if strconv.Itoa(option.id) == parts[2] {
@@ -200,21 +271,12 @@ func (d demoCRM) reserve(ctx context.Context, in visitRequest) (visitResult, err
 		return unavailable, nil
 	}
 	day := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, d.tz)
-	tx, err := d.store.db.Begin(ctx)
-	if err != nil {
-		return visitResult{}, err
-	}
-	defer tx.Rollback(ctx)
 	// Different start times for the same crew can overlap or leave too little travel time.
 	dayKey := day.Year()*10000 + int(day.Month())*100 + day.Day()
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1::int, $2::int)", 81900+crew.id, dayKey); err != nil {
 		return visitResult{}, err
 	}
-	existing, err = demoBooking(ctx, tx, in.OrderID)
-	if err != nil || existing.Booking != nil {
-		return existing, err
-	}
-	booked, err := demoVisits(ctx, tx, day, day)
+	booked, err := demoVisits(ctx, tx, day, day, in.OrderID)
 	if err != nil {
 		return visitResult{}, err
 	}
@@ -222,18 +284,13 @@ func (d demoCRM) reserve(ctx context.Context, in visitRequest) (visitResult, err
 	if _, fits := plan.projectedLoad(time.Now(), start, minutes, in.Address); !fits {
 		return unavailable, nil
 	}
-	booking := visitBooking{ID: newUUID(), Slot: slot}
-	res, err := tx.Exec(ctx, `INSERT INTO demo_crm_visits (order_id, slot_id, starts_at, order_number, request, booking)
-		VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`, in.OrderID, slot.ID, slot.Start, in.Number, in, booking)
+	booking := visitBooking{ID: newUUID(), Slot: slot, Revision: in.Revision}
+	_, err = tx.Exec(ctx, `INSERT INTO demo_crm_visits (order_id, slot_id, starts_at, order_number, request, booking)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (order_id) DO UPDATE SET slot_id=EXCLUDED.slot_id, starts_at=EXCLUDED.starts_at,
+		order_number=EXCLUDED.order_number, request=EXCLUDED.request, booking=EXCLUDED.booking`, in.OrderID, slot.ID, slot.Start, in.Number, in, booking)
 	if err != nil {
 		return visitResult{}, err
-	}
-	if res.RowsAffected() == 0 {
-		existing, err := demoBooking(ctx, tx, in.OrderID)
-		if err != nil || existing.Booking != nil {
-			return existing, err
-		}
-		return unavailable, nil
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return visitResult{}, err

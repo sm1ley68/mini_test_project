@@ -6,6 +6,7 @@ import {
 import { BudgetFields, emptyIntent, EstimateLines, maxOrderRubles } from "./Budget";
 import { Alert, Button } from "./components";
 import { focusWithoutJump, SmoothRegion } from "./motion";
+import { VisitPicker } from "./VisitBooking";
 
 const auditLabels = { match: "Совпадает", mismatch: "Есть расхождение", review: "Ручная проверка" };
 const auditClass = { match: "good", mismatch: "wait", review: "" };
@@ -56,6 +57,7 @@ export function OrderWorkspace({ lead, onUpdate, onLogout, onReload, ref, onDesk
   const assignment = order?.assignment;
   const check = lead.orderCheck;
   const deferred = order?.deferred;
+  const activeRepeat = order?.bookings?.findLast((item) => !item.cancelled && item.visit && Date.parse(item.visit.slot.start) > Date.now());
   const canEdit = lead.status !== "closed";
   const [composer, setComposer] = useState<number>();
   const [editAssignment, setEditAssignment] = useState<number>();
@@ -305,30 +307,39 @@ export function OrderWorkspace({ lead, onUpdate, onLogout, onReload, ref, onDesk
             <Button disabled={busy} onClick={() => setEditAssignment(undefined)}>Отмена</Button></div>
         </form>}
       </div>}
-      {deferred && <div className="order-sub">
+      {(deferred || activeRepeat) && <div className="order-sub" id="deferred-work">
         <h4>Отложенные работы</h4>
-        {deferred.windows > 0 && <p className="muted">Мойка окон · {deferred.windows} шт.
-          {deferred.booked ? ` Повторный визит назначен на ${readableDate(deferred.booked)}.`
-            : deferred.reminder ? ` Клиент согласился на напоминание ${readableDate(deferred.reminder)}.` : " Согласие на напоминание отсутствует."}</p>}
-        {deferred.oven && <p className="muted">Мытьё духовки изнутри · {deferred.oven.count} шт.</p>}
-        {deferred.extras?.filter((line) => line.code !== "oven_inside").map((line) =>
+        {!!deferred?.windows && <p className="muted">Мойка окон · {deferred.windows} шт.</p>}
+        {deferred?.oven && <p className="muted">Мытьё духовки изнутри · {deferred.oven.count} шт.</p>}
+        {deferred?.extras?.filter((line) => line.code !== "oven_inside").map((line) =>
           <p key={line.code} className="muted">{line.label} · {line.count} {line.unit}</p>)}
-        {canEdit && deferred.reminder && !deferred.booked && !repeat &&
-          <Button disabled={busy} onClick={() => void prepareRepeat()}>Подготовить повторное предложение</Button>}
-        {repeat && <form className="manager-reveal" onSubmit={(event) => {
+        {deferred && <p className="muted">{deferred.booked ? `Повторный визит назначен на ${readableDate(deferred.booked)}.`
+          : deferred.reminder ? `Клиент согласился на напоминание ${readableDate(deferred.reminder)}.` : "Согласие на напоминание отсутствует."}</p>}
+        {canEdit && !repeat && (activeRepeat || (deferred?.reminder && !deferred.booked)) &&
+          <Button disabled={busy} onClick={() => void prepareRepeat()}>
+            {activeRepeat ? "Управлять повторным выездом" : "Подготовить повторное предложение"}
+          </Button>}
+        {repeat && <div className="repeat-offer">
+          {!!repeat.windows && <p>Мойка окон · {repeat.windows} шт. × {money(repeat.rate)}</p>}
+          {repeat.extras?.map((extra) => <p key={extra.code}>{extra.label || "Мытьё духовки"} · {extra.count} × {money(extra.rate)}</p>)}
+          <p>Итого за повторный выезд · <strong>{money(repeat.total)}</strong></p>
+          <Button onClick={() => void copy(`Здравствуйте, ${lead.customer}! Вы просили напомнить об отложенных работах. Смета на повторный выезд — ${money(repeat.total)}. На какой день вам удобно?`)}>Скопировать предложение</Button>
+          {repeat.crm ? <VisitPicker key={`${lead.id}-repeat`} managerPath={`/manager/leads/${lead.id}/repeat/visit`}
+            repeatTotal={repeat.total} onChange={() => { void api<Lead>(`/manager/leads/${lead.id}`).then(onUpdate).catch(onReload); }} />
+            : <form className="manager-reveal" onSubmit={(event) => {
           event.preventDefault();
           void change("book_repeat", { repeatDate, repeatRate: repeat.rate });
         }}>
-          <p>Мойка окон · {repeat.windows} шт. × {money(repeat.rate)} = <strong>{money(repeat.total)}</strong></p>
-          <Button onClick={() => void copy(`Здравствуйте, ${lead.customer}! Вы просили напомнить о мойке оставшихся окон. ${repeat.windows} шт. по ${money(repeat.rate)}, итого ${money(repeat.total)}. На какой день вам удобно?`)}>Скопировать предложение</Button>
           <label className="label order-date"><span>Согласованная дата повторного визита</span>
             <input type="date" min={repeat.today} required value={repeatDate} onChange={(event) => setRepeatDate(event.target.value)} />
           </label>
           <div className="controls"><Button type="submit" kind="primary" disabled={busy}>Зафиксировать повторную запись</Button></div>
         </form>}
+        </div>}
       </div>}
       {!!order?.bookings?.length && <div className="order-sub"><h4>Повторные визиты</h4><ul>
-        {order.bookings.map((item, index) => <li key={index}>{readableDate(item.day)} · {item.windows} окна · {money(item.windows * item.rate)}</li>)}
+        {order.bookings.map((item, index) => <li key={index}>{readableDate(item.day)} · {money(item.total ?? item.windows * item.rate)}
+          {item.visit && ` · ${item.visit.slot.crew}`}{item.cancelled && " · отменён"}</li>)}
       </ul></div>}
     </SmoothRegion>
   </section>;

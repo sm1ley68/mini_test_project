@@ -58,9 +58,9 @@ export function EstimatePage({ token }: { token: string }) {
         {offer.deferredExtras?.filter((extra) => extra.code !== "oven_inside").map((extra) =>
           <p className="notice" key={extra.code}>Отложенные работы · {extra.label} · {extra.count} {extra.unit}</p>)}
         {offer.state === "pending" && <form onSubmit={confirm}>
-          {offer.remaining > 0 && <>
+          {(offer.remaining > 0 || !!offer.deferredOvens || !!offer.deferredExtras?.length) && <>
             <label className="order-check"><input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
-              Напомнить про оставшиеся окна</label>
+              {offer.remaining > 0 && !offer.deferredOvens && !offer.deferredExtras?.length ? "Напомнить про оставшиеся окна" : "Напомнить про отложенные работы"}</label>
             {consent && <label className="label order-date"><span>Дата напоминания</span>
               <input type="date" min={offer.today} required value={reminder} onChange={(event) => setReminder(event.target.value)} />
             </label>}
@@ -69,7 +69,8 @@ export function EstimatePage({ token }: { token: string }) {
           <CustomerAction label="Подтвердить смету" caption="Сумма сметы" detail={money(offer.estimate.total)} disabled={busy} />
         </form>}
         {offer.state === "confirmed" && <>
-          {offer.reminder && <p className="notice">Дата напоминания — {offer.reminder.split("-").reverse().join(".")}.</p>}
+          {offer.repeatDate ? <p className="notice positive">Повторный выезд · {offer.repeatDate.split("-").reverse().join(".")}</p>
+            : offer.reminder && <p className="notice">Дата напоминания — {offer.reminder.split("-").reverse().join(".")}.</p>}
           <VisitPicker key={token} token={token} />
         </>}
         {offer.state === "expired" && <p className="notice">Эта ссылка больше не принимает подтверждения. Запросите актуальную смету.</p>}

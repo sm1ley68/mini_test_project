@@ -67,6 +67,7 @@ type agentView struct {
 	DefaultReminder string         `json:"defaultReminder"`
 	Number          int64          `json:"number,omitempty"`
 	EstimateToken   string         `json:"estimateToken,omitempty"`
+	RepeatDate      string         `json:"repeatDate,omitempty"`
 }
 
 func (chat agentChat) view(today string, order *Order) agentView {
@@ -78,10 +79,11 @@ func (chat agentChat) view(today string, order *Order) agentView {
 			view.Prompt.Estimate = &confirmed.Estimate
 			if order.Deferred != nil && order.Deferred.Booked == "" {
 				view.Prompt.Remaining = order.Deferred.Windows
-			}
-			if order.Deferred != nil {
 				view.Prompt.DeferredOvens = order.Deferred.Oven.count()
 				view.Prompt.DeferredExtras = order.Deferred.Extras
+			}
+			if repeat := order.activeRepeat(); repeat != nil {
+				view.RepeatDate = repeat.Day
 			}
 			if order.Offer != nil && order.Offer.Revision == confirmed.Revision {
 				view.EstimateToken = order.Offer.Token

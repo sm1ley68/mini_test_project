@@ -56,6 +56,7 @@ type estimateView struct {
 	Reminder       string       `json:"reminder,omitempty"`
 	DeferredOvens  int          `json:"deferredOvens,omitempty"`
 	DeferredExtras []*ExtraLine `json:"deferredExtras,omitempty"`
+	RepeatDate     string       `json:"repeatDate,omitempty"`
 }
 
 func publicEstimate(lead Lead, today string, now time.Time) estimateView {
@@ -63,12 +64,15 @@ func publicEstimate(lead Lead, today string, now time.Time) estimateView {
 	view := estimateView{Number: lead.Number, Revision: offer.Revision, Estimate: offer.Estimate,
 		Remaining: offer.Requested - offer.Estimate.Windows - order.bookedWindows(),
 		Budget:    offer.Budget, Today: today, Expires: offer.Created.Add(7 * 24 * time.Hour), State: "pending"}
-	view.DeferredOvens = offer.RequestedOven.count() - offer.Estimate.Oven.count()
-	view.DeferredExtras = deferredExtras(offer.RequestedExtras, offer.Estimate.Extras)
+	oven, extras := order.remainingExtras()
+	view.DeferredOvens, view.DeferredExtras = oven.count(), extras
 	if !order.offerPending() {
 		view.State = "confirmed"
 		if order.Deferred != nil {
 			view.Reminder = order.Deferred.Reminder
+		}
+		if repeat := lead.Order.activeRepeat(); repeat != nil {
+			view.RepeatDate = repeat.Day
 		}
 	} else if !now.Before(view.Expires) || lead.Status == "closed" {
 		view.State = "expired"
@@ -178,7 +182,7 @@ func (a *App) managerLead(w http.ResponseWriter, r *http.Request) (Lead, bool) {
 
 func (a *App) orderLead(w http.ResponseWriter, r *http.Request) {
 	if lead, ok := a.managerLead(w, r); ok {
-		respond(w, http.StatusOK, lead)
+		a.respondManagerLead(w, r, lead)
 	}
 }
 
@@ -241,7 +245,7 @@ func (a *App) changeOrder(w http.ResponseWriter, r *http.Request) {
 		a.storeError(w, err)
 		return
 	}
-	respond(w, http.StatusOK, updated)
+	a.respondManagerLead(w, r, updated)
 }
 
 func applyOrderAction(lead *Lead, input orderAction, rate int64, today string, now time.Time) error {
@@ -328,20 +332,16 @@ func (a *App) repeatPreview(w http.ResponseWriter, r *http.Request) {
 		a.storeError(w, notFound)
 		return
 	}
-	today := a.today()
-	work := lead.Order.Deferred
-	if work.Reminder == "" || work.Reminder > today || work.Booked != "" {
-		problem(w, http.StatusUnprocessableEntity, "Предложение можно подготовить в день согласованного напоминания или позже.")
+	if reason := repeatBlocker(lead, a.today()); reason != "" {
+		problem(w, http.StatusUnprocessableEntity, reason)
 		return
 	}
-	service, err := a.store.service(r.Context(), lead.Service.ID)
+	quote, err := a.repeatQuote(r.Context(), lead)
 	if err != nil {
 		a.storeError(w, err)
 		return
 	}
-	respond(w, http.StatusOK, map[string]any{
-		"windows": work.Windows, "rate": windowRate(service), "total": int64(work.Windows) * windowRate(service), "today": today,
-	})
+	respond(w, http.StatusOK, quote)
 }
 
 type auditRow struct {

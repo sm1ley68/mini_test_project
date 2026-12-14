@@ -29,6 +29,7 @@ type Chat = {
   defaultReminder: string;
   number?: number;
   estimateToken?: string;
+  repeatDate?: string;
 };
 
 type Turn = {
@@ -190,6 +191,7 @@ export function AgentIntake({ service }: { service: Service }) {
                   <p key={extra.code}>Отложим · {extra.label} · {extra.count} {extra.unit}</p>)}
               </div>}
               {chat.estimateToken && <a className="button secondary estimate-shortcut" href={`/estimate/${chat.estimateToken}`}>Открыть смету</a>}
+              {chat.repeatDate && <p className="visit-explanation">Повторный выезд · {chat.repeatDate.split("-").reverse().join(".")}</p>}
             </div>
 
             {chat.estimateToken && <VisitPicker key={chat.estimateToken} token={chat.estimateToken} />}
@@ -231,9 +233,10 @@ export function AgentIntake({ service }: { service: Service }) {
               event.preventDefault();
               void turn({ action: "confirm", reminder: consent ? reminder : "" });
             }}>
-              {!!prompt.remaining && <>
+              {(!!prompt.remaining || !!prompt.deferredOvens || !!prompt.deferredExtras?.length) && <>
                 <label className="order-check"><input type="checkbox" checked={consent} disabled={busy}
-                  onChange={(event) => setConsent(event.target.checked)} />Напомнить про оставшиеся окна</label>
+                  onChange={(event) => setConsent(event.target.checked)} />
+                  {prompt.remaining && !prompt.deferredOvens && !prompt.deferredExtras?.length ? "Напомнить про оставшиеся окна" : "Напомнить про отложенные работы"}</label>
                 {consent && <label className="label order-date"><span>Дата напоминания</span>
                   <input type="date" min={chat.today} required value={reminder} disabled={busy}
                     onChange={(event) => setReminder(event.target.value)} /></label>}

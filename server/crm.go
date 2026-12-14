@@ -14,6 +14,8 @@ const (
 	listSlotsTool   = "crm_list_available_slots"
 	getBookingTool  = "crm_get_booking"
 	createVisitTool = "crm_create_booking"
+	moveVisitTool   = "crm_move_booking"
+	cancelVisitTool = "crm_cancel_booking"
 	listAgendaTool  = "crm_list_schedule"
 )
 
@@ -23,6 +25,7 @@ type visitWork struct {
 	Windows      int    `json:"windows"`
 	OvenMinutes  int    `json:"ovenMinutes,omitempty"`
 	ExtraMinutes int    `json:"extraMinutes,omitempty"`
+	Repeat       bool   `json:"repeat,omitempty"`
 }
 
 type visitRange struct {
@@ -31,9 +34,10 @@ type visitRange struct {
 }
 
 type visitSearch struct {
-	Range   visitRange `json:"range"`
-	Work    visitWork  `json:"work"`
-	Address string     `json:"address"`
+	Range          visitRange `json:"range"`
+	Work           visitWork  `json:"work"`
+	Address        string     `json:"address"`
+	ExcludeOrderID string     `json:"excludeOrderId,omitempty"`
 }
 
 type visitSlot struct {
@@ -44,8 +48,9 @@ type visitSlot struct {
 }
 
 type visitBooking struct {
-	ID   string    `json:"id"`
-	Slot visitSlot `json:"slot"`
+	ID       string    `json:"id"`
+	Slot     visitSlot `json:"slot"`
+	Revision int       `json:"revision,omitempty"`
 }
 
 type visitLookup struct {
@@ -53,15 +58,23 @@ type visitLookup struct {
 }
 
 type visitRequest struct {
-	OrderID  string    `json:"orderId"`
-	Number   int64     `json:"number"`
-	Revision int       `json:"revision"`
-	SlotID   string    `json:"slotId"`
-	Customer string    `json:"customer"`
-	Contact  string    `json:"contact"`
-	Address  string    `json:"address"`
-	Work     visitWork `json:"work"`
-	Total    int64     `json:"total"`
+	OrderID       string    `json:"orderId"`
+	Number        int64     `json:"number"`
+	Revision      int       `json:"revision"`
+	SlotID        string    `json:"slotId"`
+	Customer      string    `json:"customer"`
+	Contact       string    `json:"contact"`
+	Address       string    `json:"address"`
+	Work          visitWork `json:"work"`
+	Total         int64     `json:"total"`
+	BookingID     string    `json:"bookingId,omitempty"`
+	ParentOrderID string    `json:"parentOrderId,omitempty"`
+	NotBefore     string    `json:"notBefore,omitempty"`
+}
+
+type visitCancel struct {
+	OrderID   string `json:"orderId"`
+	BookingID string `json:"bookingId"`
 }
 
 type visitResult struct {
@@ -80,6 +93,7 @@ type agendaEntry struct {
 	State   string    `json:"state"`
 	Number  int64     `json:"number,omitempty"`
 	OrderID string    `json:"orderId,omitempty"`
+	Repeat  bool      `json:"repeat,omitempty"`
 }
 
 type agendaResult struct {
